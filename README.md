@@ -32,6 +32,9 @@ Rival fleet commanders scan 3-ring **Sensor Pings** on the Deep Space Deck and c
 stackOrBorrow/
 ├── docs/
 │   └── stellar-mantis-implementation-plan.md
+├── scripts/
+│   ├── setup-dev.sh                     # macOS & Linux prerequisite validator/installer
+│   └── setup-dev.ps1                    # Windows (PowerShell) prerequisite validator/installer
 │
 ├── shared/
 │   ├── StackOrBorrow.Core/              # Pure .NET 10 engine, combinatorial deck, redaction projector, StellarMantisBot
@@ -52,10 +55,45 @@ stackOrBorrow/
 
 ---
 
-## Prerequisites
+## Prerequisites & Automated Dev Setup
 
-* **.NET 10 SDK**
-* **Node.js 22+** *(for Electron.NET desktop packaging)*
+The repository includes idempotent dev setup scripts under `scripts/` that validate your local environment, install any missing prerequisites, and restore NuGet packages for both solutions.
+
+### What the Setup Scripts Check & Install
+
+| Prerequisite | Purpose | macOS / Linux (`setup-dev.sh`) | Windows (`setup-dev.ps1`) |
+| :--- | :--- | :--- | :--- |
+| **Git** | Source control | Checks presence (warns if missing) | Checks presence (warns if missing) |
+| **.NET 10 SDK** | Build/test Server, Admin, Core & Client | Official `dotnet-install.sh --channel 10.0` → `~/.dotnet` | `winget` (`Microsoft.DotNet.SDK.10`) with fallback to `dotnet-install.ps1` |
+| **Node.js 22+** | Electron.NET desktop packaging | Homebrew (`node@22`) on macOS, or user-local `nvm` on Linux/macOS | `winget` (`OpenJS.NodeJS.LTS`) |
+| **ElectronNET.CLI** | `electronize` desktop packager | `dotnet tool install --global ElectronNET.CLI` | `dotnet tool install --global ElectronNET.CLI` |
+| **Solution Restore** | Restores Server & Client NuGet packages | `dotnet restore` on both `.sln` files | `dotnet restore` on both `.sln` files |
+
+### Usage
+
+#### macOS & Linux
+```bash
+# Validate, install any missing prerequisites, and restore both solutions
+./scripts/setup-dev.sh
+
+# Validate prerequisites only (exits non-zero if anything is missing; makes no changes)
+./scripts/setup-dev.sh --check-only
+
+# Install missing prerequisites without running dotnet restore
+./scripts/setup-dev.sh --skip-restore
+```
+
+#### Windows (PowerShell)
+```powershell
+# Validate, install any missing prerequisites, and restore both solutions
+.\scripts\setup-dev.ps1
+
+# Validate prerequisites only (exits non-zero if anything is missing; makes no changes)
+.\scripts\setup-dev.ps1 -CheckOnly
+
+# Install missing prerequisites without running dotnet restore
+.\scripts\setup-dev.ps1 -SkipRestore
+```
 
 ---
 
