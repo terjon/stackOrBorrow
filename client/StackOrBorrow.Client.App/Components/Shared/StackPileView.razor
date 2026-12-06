@@ -1,0 +1,56 @@
+<div class="stack-pile @(Stack.IsLocked ? "stack-locked" : "stack-unlocked") @(IsBorrowable ? "stack-borrowable" : string.Empty) @(IsExtendable ? "stack-extendable" : string.Empty) @(IsSelected ? "stack-selected" : string.Empty)"
+     role="button"
+     tabindex="0"
+     @onclick="HandleStackClickAsync">
+    <div class="stack-header">
+        <span class="stack-rank-badge">@Stack.MatchedRank × @Stack.Count</span>
+        @if (Stack.IsLocked)
+        {
+            <span class="stack-status-badge badge-locked" title="Locked stack (safe from borrowing, +4 bonus)">
+                🔒 Locked
+            </span>
+        }
+        else if (IsBorrowable)
+        {
+            <span class="stack-status-badge badge-borrowable" title="You can borrow the top card from this stack">
+                ⚡ Borrowable
+            </span>
+        }
+        else if (IsExtendable)
+        {
+            <span class="stack-status-badge badge-extendable" title="You can add matching cards from your hand">
+                + Extend
+            </span>
+        }
+        else
+        {
+            <span class="stack-status-badge badge-open">Open</span>
+        }
+    </div>
+
+    <div class="stack-cards-fan">
+        @for (var i = 0; i < Stack.Cards.Count; i++)
+        {
+            var card = Stack.Cards[i];
+            <div class="stack-card-slot" style="--card-index: @i;">
+                <CardView Card="card" IsCompact="true" IsInteractive="false" />
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public MatchedStack Stack { get; set; } = default!;
+    [Parameter] public bool IsBorrowable { get; set; }
+    [Parameter] public bool IsExtendable { get; set; }
+    [Parameter] public bool IsSelected { get; set; }
+    [Parameter] public EventCallback<MatchedStack> OnStackClick { get; set; }
+
+    private async Task HandleStackClickAsync()
+    {
+        if (OnStackClick.HasDelegate)
+        {
+            await OnStackClick.InvokeAsync(Stack);
+        }
+    }
+}

@@ -1,0 +1,355 @@
+@page "/"
+@page "/lobby"
+@inject GameHubClientService HubClient
+@inject ClientSettingsService SettingsService
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<div class="lobby-container">
+    <section class="lobby-header">
+        <div>
+            <h1>Game Lobby</h1>
+            <p class="subtitle">Join a public table, enter an invite code, or practice offline against a bot.</p>
+        </div>
+
+        <div class="lobby-header-actions">
+            <button type="button" class="btn btn-secondary" @onclick="StartPracticeMatch">
+                Practice vs Bot
+            </button>
+            <button type="button" class="btn btn-primary" @onclick="() => _showCreateModal = true">
+                + Create Room
+            </button>
+        </div>
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(_statusMessage))
+    {
+        <div class="alert-banner @(_isError ? "alert-error" : "alert-info")">
+            @_statusMessage
+        </div>
+    }
+
+    <section class="lobby-toolbar">
+        <div class="search-group">
+            <input type="text"
+                   class="text-input"
+                   placeholder="Filter rooms by name or host..."
+                   @bind="_searchQuery"
+                   @bind:event="oninput" />
+
+            <select class="select-input" @bind="_statusFilter">
+                <option value="">All Statuses</option>
+                <option value="Lobby">Open Lobby</option>
+                <option value="InProgress">In Progress</option>
+            </select>
+
+            <button type="button" class="btn btn-ghost" @onclick="RefreshRoomsAsync" disabled="@_isLoading">
+                @(_isLoading ? "Refreshing..." : "Refresh")
+            </button>
+        </div>
+
+        <div class="invite-group">
+            <input type="text"
+                   class="text-input"
+                   placeholder="Invite code (e.g. ABC123)"
+                   @bind="_inviteCode" />
+            <button type="button"
+                    class="btn btn-secondary"
+                    @onclick="JoinByInviteCodeAsync"
+                    disabled="@string.IsNullOrWhiteSpace(_inviteCode)">
+                Join by Code
+            </button>
+        </div>
+    </section>
+
+    <section class="room-grid">
+        @if (!HubClient.IsConnected)
+        {
+            <div class="empty-state-card">
+                <h3>Not connected to game server</h3>
+                <p>Server: <code>@SettingsService.Current.ServerUrl</code></p>
+                <div class="button-row">
+                    <button type="button" class="btn btn-primary" @onclick="ConnectAndLoadAsync" disabled="@_isLoading">
+                        Connect to Server
+                    </button>
+                    <button type="button" class="btn btn-secondary" @onclick="StartPracticeMatch">
+                        Play Offline vs Bot
+                    </button>
+                </div>
+            </div>
+        }
+        else if (!FilteredRooms.Any())
+        {
+            <div class="empty-state-card">
+                <h3>No matching rooms</h3>
+                <p>Create a new room or start a quick practice game against the bot.</p>
+            </div>
+        }
+        else
+        {
+            @foreach (var room in FilteredRooms)
+            {
+                <article class="room-card">
+                    <div class="room-card-header">
+                        <h3>@room.RoomName</h3>
+                        <span class="room-status-tag status-@room.Status.ToString().ToLowerInvariant()">
+                            @room.Status
+                        </span>
+                    </div>
+
+                    <div class="room-meta">
+                        <span>Host: <strong>@room.HostDisplayName</strong></span>
+                        <span>Players: <strong>@room.PlayerCount / @room.MaxPlayers</strong></span>
+                        @if (room.SpectatorCount > 0)
+                        {
+                            <span>Spectators: @room.SpectatorCount</span>
+                        }
+                    </div>
+
+                    <div class="room-card-actions">
+                        <button type="button"
+                                class="btn btn-primary"
+                                disabled="@(room.Status != RoomStatus.Lobby || room.PlayerCount >= room.MaxPlayers)"
+                                @onclick="() => JoinRoomAsync(room.RoomId, asSpectator: false)">
+                            Join Seat
+                        </button>
+                        <button type="button"
+                                class="btn btn-ghost"
+                                @onclick="() => JoinRoomAsync(room.RoomId, asSpectator: true)">
+                            Spectate
+                        </button>
+                    </div>
+                </article>
+            }
+        }
+    </section>
+</div>
+
+@if (_showCreateModal)
+{
+    <div class="modal-backdrop" @onclick="() => _showCreateModal = false">
+        <div class="modal-card" @onclick:stopPropagation="true">
+            <h2>Create Game Room</h2>
+
+            <div class="form-field">
+                <label for="roomName">Room Name</label>
+                <input id="roomName" class="text-input" @bind="_newRoomName" placeholder="Friday Night Stackers" />
+            </div>
+
+            <div class="form-row">
+                <div class="form-field">
+                    <label for="visibility">Visibility</label>
+                    <select id="visibility" class="select-input" @bind="_newRoomVisibility">
+                        <option value="@RoomVisibility.Public">Public</option>
+                        <option value="@RoomVisibility.Private">Private (Invite Code)</option>
+                    </select>
+                </div>
+
+                <div class="form-field">
+                    <label for="maxPlayers">Max Players</label>
+                    <select id="maxPlayers" class="select-input" @bind="_newRoomMaxPlayers">
+                        <option value="2">2 Players</option>
+                        <option value="3">3 Players</option>
+                        <option value="4">4 Players</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label for="roomPassword">Optional Password</label>
+                <input id="roomPassword" type="password" class="text-input" @bind="_newRoomPassword" placeholder="Leave blank for none" />
+            </div>
+
+            <div class="modal-actions">
+                <button type="button" class="btn btn-ghost" @onclick="() => _showCreateModal = false">Cancel</button>
+                <button type="button" class="btn btn-primary" @onclick="CreateRoomAsync" disabled="@string.IsNullOrWhiteSpace(_newRoomName)">
+                    Create &amp; Enter
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private readonly List<RoomSummaryDto> _rooms = [];
+    private string _searchQuery = string.Empty;
+    private string _statusFilter = string.Empty;
+    private string _inviteCode = string.Empty;
+    private string? _statusMessage;
+    private bool _isError;
+    private bool _isLoading;
+
+    private bool _showCreateModal;
+    private string _newRoomName = "Stack Or Borrow Table";
+    private RoomVisibility _newRoomVisibility = RoomVisibility.Public;
+    private int _newRoomMaxPlayers = 4;
+    private string? _newRoomPassword;
+
+    private IEnumerable<RoomSummaryDto> FilteredRooms => _rooms
+        .Where(r => string.IsNullOrWhiteSpace(_searchQuery)
+            || r.RoomName.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)
+            || r.HostDisplayName.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase))
+        .Where(r => string.IsNullOrWhiteSpace(_statusFilter)
+            || string.Equals(r.Status.ToString(), _statusFilter, StringComparison.OrdinalIgnoreCase))
+        .OrderByDescending(r => r.CreatedAtUtc);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await SettingsService.LoadAsync();
+
+        HubClient.RoomCreated += OnRoomCreated;
+        HubClient.RoomUpdated += OnRoomUpdated;
+        HubClient.RoomClosed += OnRoomClosed;
+
+        if (HubClient.IsConnected)
+        {
+            await RefreshRoomsAsync();
+        }
+    }
+
+    private async Task ConnectAndLoadAsync()
+    {
+        _isLoading = true;
+        _statusMessage = null;
+        _isError = false;
+
+        try
+        {
+            await HubClient.ConnectAsync();
+            await RefreshRoomsAsync();
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _statusMessage = $"Unable to connect to server: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task RefreshRoomsAsync()
+    {
+        if (!HubClient.IsConnected)
+        {
+            return;
+        }
+
+        _isLoading = true;
+        try
+        {
+            var rooms = await HubClient.GetPublicRoomsAsync();
+            _rooms.Clear();
+            _rooms.AddRange(rooms);
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _statusMessage = $"Failed to load rooms: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task CreateRoomAsync()
+    {
+        try
+        {
+            if (!HubClient.IsConnected)
+            {
+                await HubClient.ConnectAsync();
+            }
+
+            var request = new CreateRoomRequest(
+                RoomName: _newRoomName.Trim(),
+                Visibility: _newRoomVisibility,
+                Password: string.IsNullOrWhiteSpace(_newRoomPassword) ? null : _newRoomPassword,
+                RuleOptions: new GameRuleOptions(MaxPlayers: _newRoomMaxPlayers));
+
+            var detail = await HubClient.CreateRoomAsync(request);
+            _showCreateModal = false;
+            Navigation.NavigateTo($"/table/{detail.RoomId}");
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _statusMessage = $"Could not create room: {ex.Message}";
+        }
+    }
+
+    private async Task JoinRoomAsync(string roomId, bool asSpectator)
+    {
+        try
+        {
+            var detail = await HubClient.JoinRoomAsync(new JoinRoomRequest(RoomId: roomId, AsSpectator: asSpectator));
+            Navigation.NavigateTo($"/table/{detail.RoomId}");
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _statusMessage = $"Could not join room: {ex.Message}";
+        }
+    }
+
+    private async Task JoinByInviteCodeAsync()
+    {
+        try
+        {
+            if (!HubClient.IsConnected)
+            {
+                await HubClient.ConnectAsync();
+            }
+
+            var detail = await HubClient.JoinRoomAsync(new JoinRoomRequest(InviteCode: _inviteCode.Trim()));
+            Navigation.NavigateTo($"/table/{detail.RoomId}");
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _statusMessage = $"Invalid invite code: {ex.Message}";
+        }
+    }
+
+    private void StartPracticeMatch()
+    {
+        Navigation.NavigateTo("/table/practice");
+    }
+
+    private void OnRoomCreated(RoomSummaryDto room)
+    {
+        _rooms.RemoveAll(r => r.RoomId == room.RoomId);
+        _rooms.Add(room);
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnRoomUpdated(RoomSummaryDto room)
+    {
+        var idx = _rooms.FindIndex(r => r.RoomId == room.RoomId);
+        if (idx >= 0)
+        {
+            _rooms[idx] = room;
+        }
+        else
+        {
+            _rooms.Add(room);
+        }
+
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnRoomClosed(string roomId)
+    {
+        _rooms.RemoveAll(r => r.RoomId == roomId);
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        HubClient.RoomCreated -= OnRoomCreated;
+        HubClient.RoomUpdated -= OnRoomUpdated;
+        HubClient.RoomClosed -= OnRoomClosed;
+    }
+}

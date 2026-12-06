@@ -1,0 +1,170 @@
+@page "/rooms"
+@implements IDisposable
+@inject AdminApiClient ApiClient
+@inject AdminHubConnectionService HubService
+
+<PageTitle>Active Rooms - Stack Or Borrow Admin</PageTitle>
+
+<div class="page-header">
+    <h1>Active Rooms</h1>
+    <button class="btn btn-secondary" @onclick="RefreshAsync">Refresh</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_statusMessage))
+{
+    <div class="status-banner">@_statusMessage</div>
+}
+
+<div class="card">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Room</th>
+                <th>Host</th>
+                <th>Visibility</th>
+                <th>Status</th>
+                <th>Players</th>
+                <th>Spectators</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_rooms.Count == 0)
+            {
+                <tr>
+                    <td colspan="7" style="color: var(--muted);">No active rooms.</td>
+                </tr>
+            }
+            else
+            {
+                @foreach (var room in _rooms)
+                {
+                    <tr>
+                        <td><strong>@room.RoomName</strong><br /><small style="color: var(--muted);">@room.RoomId</small></td>
+                        <td>@room.HostDisplayName</td>
+                        <td>@room.Visibility</td>
+                        <td>@room.Status</td>
+                        <td>@room.PlayerCount / @room.MaxPlayers</td>
+                        <td>@room.SpectatorCount</td>
+                        <td>
+                            <button class="btn btn-secondary" @onclick="() => InspectRoomAsync(room.RoomId)">Inspect</button>
+                            <button class="btn btn-danger" @onclick="() => ForceCloseAsync(room.RoomId)">Force Close</button>
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+</div>
+
+@if (_selectedRoom is not null)
+{
+    <div class="card">
+        <div class="page-header">
+            <h3>Room Detail: @_selectedRoom.RoomName (@_selectedRoom.RoomId)</h3>
+            <button class="btn btn-secondary" @onclick="() => _selectedRoom = null">Close</button>
+        </div>
+        <p>
+            <strong>Invite Code:</strong> @_selectedRoom.InviteCode |
+            <strong>Status:</strong> @_selectedRoom.Status |
+            <strong>Last Activity:</strong> @_selectedRoom.LastActivityUtc.ToLocalTime().ToString("HH:mm:ss")
+        </p>
+
+        <h4>Participants (@_selectedRoom.Participants.Count)</h4>
+        <ul>
+            @foreach (var p in _selectedRoom.Participants)
+            {
+                <li>
+                    @p.DisplayName (@p.PlayerId)
+                    @if (p.IsHost) { <span class="badge badge-online">Host</span> }
+                    @if (p.IsSpectator) { <span class="badge badge-offline">Spectator</span> }
+                    @if (p.IsReady) { <span class="badge badge-online">Ready</span> }
+                    @if (!p.IsConnected) { <span class="badge badge-warn">Disconnected</span> }
+                </li>
+            }
+        </ul>
+
+        @if (_selectedRoom.CurrentTableState is not null)
+        {
+            <h4>Active Table State</h4>
+            <p>
+                Turn #@_selectedRoom.CurrentTableState.TurnNumber |
+                Phase: @_selectedRoom.CurrentTableState.Phase |
+                Current Player: @_selectedRoom.CurrentTableState.CurrentPlayer.DisplayName |
+                Draw Pile: @_selectedRoom.CurrentTableState.DrawPile.Count
+            </p>
+        }
+    </div>
+}
+
+@code {
+    private IReadOnlyList<RoomSummaryDto> _rooms = [];
+    private RoomDetailDto? _selectedRoom;
+    private string? _statusMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        HubService.OnRoomListChanged += HandleRoomListChanged;
+        _rooms = HubService.LatestRooms;
+
+        if (ApiClient.HasToken)
+        {
+            await RefreshAsync();
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        _statusMessage = null;
+        try
+        {
+            _rooms = await ApiClient.GetAllRoomsAsync();
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Failed to load rooms: {ex.Message}";
+        }
+    }
+
+    private async Task InspectRoomAsync(string roomId)
+    {
+        try
+        {
+            _selectedRoom = await ApiClient.GetRoomDetailAsync(roomId);
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Failed to inspect room: {ex.Message}";
+        }
+    }
+
+    private async Task ForceCloseAsync(string roomId)
+    {
+        try
+        {
+            var ok = await ApiClient.ForceCloseRoomAsync(roomId, "Force-closed by administrator.");
+            _statusMessage = ok ? $"Room {roomId} was force-closed." : $"Could not close room {roomId}.";
+            if (_selectedRoom?.RoomId == roomId)
+            {
+                _selectedRoom = null;
+            }
+
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Force-close failed: {ex.Message}";
+        }
+    }
+
+    private void HandleRoomListChanged(IReadOnlyList<RoomSummaryDto> rooms)
+    {
+        _rooms = rooms;
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        HubService.OnRoomListChanged -= HandleRoomListChanged;
+    }
+}

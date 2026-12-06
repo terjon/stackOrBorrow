@@ -1,0 +1,177 @@
+@page "/settings"
+@inject ClientSettingsService SettingsService
+@inject GameHubClientService HubClient
+
+<div class="settings-container">
+    <h1>Client Settings</h1>
+    <p class="subtitle">Preferences are stored locally in your AppData profile.</p>
+
+    @if (!string.IsNullOrWhiteSpace(_statusMessage))
+    {
+        <div class="alert-banner @(_isError ? "alert-error" : "alert-info")">
+            @_statusMessage
+        </div>
+    }
+
+    <section class="settings-card">
+        <h2>Server &amp; Profile</h2>
+
+        <div class="form-field">
+            <label for="serverUrl">Game Server URL</label>
+            <input id="serverUrl" class="text-input" @bind="_serverUrl" placeholder="https://localhost:7140" />
+        </div>
+
+        <div class="form-field">
+            <label for="displayName">Player Display Name</label>
+            <input id="displayName" class="text-input" @bind="_playerDisplayName" placeholder="Player" />
+        </div>
+    </section>
+
+    <section class="settings-card">
+        <h2>Audio &amp; Appearance</h2>
+
+        <div class="form-field">
+            <label for="audioVolume">Sound Effects Volume: @Math.Round(_audioVolume * 100)%</label>
+            <input id="audioVolume"
+                   type="range"
+                   min="0"
+                   max="1"
+                   step="0.05"
+                   @bind="_audioVolume"
+                   @bind:event="oninput" />
+        </div>
+
+        <div class="form-field">
+            <label for="theme">Theme</label>
+            <select id="theme" class="select-input" @bind="_theme">
+                <option value="dark">Dark Felt (Default)</option>
+                <option value="light">Light Tabletop</option>
+            </select>
+        </div>
+    </section>
+
+    <section class="settings-card">
+        <h2>Desktop Notifications &amp; Tray</h2>
+
+        <label class="checkbox-row">
+            <input type="checkbox" @bind="_enableNotifications" />
+            <span>Enable native OS desktop notifications</span>
+        </label>
+
+        <label class="checkbox-row">
+            <input type="checkbox" @bind="_notifyOnTurnStart" disabled="@(!_enableNotifications)" />
+            <span>Notify when my turn starts</span>
+        </label>
+
+        <label class="checkbox-row">
+            <input type="checkbox" @bind="_notifyOnStackBorrowed" disabled="@(!_enableNotifications)" />
+            <span>Notify when an opponent borrows from my stack</span>
+        </label>
+
+        <label class="checkbox-row">
+            <input type="checkbox" @bind="_notifyOnRoomInvite" disabled="@(!_enableNotifications)" />
+            <span>Notify on room invites</span>
+        </label>
+
+        <label class="checkbox-row">
+            <input type="checkbox" @bind="_flashWindow" disabled="@(!_enableNotifications)" />
+            <span>Flash taskbar / bounce Dock icon when unfocused</span>
+        </label>
+
+        <label class="checkbox-row">
+            <input type="checkbox" @bind="_minimizeToTray" />
+            <span>Minimize to system tray on window close</span>
+        </label>
+    </section>
+
+    <div class="settings-actions">
+        <button type="button" class="btn btn-primary" @onclick="SaveSettingsAsync">Save Settings</button>
+        <button type="button" class="btn btn-secondary" @onclick="SaveAndReconnectAsync">Save &amp; Reconnect</button>
+    </div>
+</div>
+
+@code {
+    private string _serverUrl = "https://localhost:7140";
+    private string _playerDisplayName = "Player";
+    private double _audioVolume = 0.75;
+    private string _theme = "dark";
+    private bool _enableNotifications = true;
+    private bool _notifyOnTurnStart = true;
+    private bool _notifyOnStackBorrowed = true;
+    private bool _notifyOnRoomInvite = true;
+    private bool _flashWindow = true;
+    private bool _minimizeToTray = true;
+
+    private string? _statusMessage;
+    private bool _isError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var current = await SettingsService.LoadAsync();
+        ApplyToForm(current);
+    }
+
+    private void ApplyToForm(ClientSettings settings)
+    {
+        _serverUrl = settings.ServerUrl;
+        _playerDisplayName = settings.PlayerDisplayName;
+        _audioVolume = settings.AudioVolume;
+        _theme = settings.Theme;
+        _enableNotifications = settings.EnableDesktopNotifications;
+        _notifyOnTurnStart = settings.NotifyOnTurnStart;
+        _notifyOnStackBorrowed = settings.NotifyOnStackBorrowed;
+        _notifyOnRoomInvite = settings.NotifyOnRoomInvite;
+        _flashWindow = settings.FlashWindowOnNotification;
+        _minimizeToTray = settings.MinimizeToTrayOnClose;
+    }
+
+    private ClientSettings BuildFromForm() => new()
+    {
+        ServerUrl = _serverUrl,
+        PlayerDisplayName = _playerDisplayName,
+        AudioVolume = _audioVolume,
+        Theme = _theme,
+        EnableDesktopNotifications = _enableNotifications,
+        NotifyOnTurnStart = _notifyOnTurnStart,
+        NotifyOnStackBorrowed = _notifyOnStackBorrowed,
+        NotifyOnRoomInvite = _notifyOnRoomInvite,
+        FlashWindowOnNotification = _flashWindow,
+        MinimizeToTrayOnClose = _minimizeToTray
+    };
+
+    private async Task SaveSettingsAsync()
+    {
+        try
+        {
+            await SettingsService.SaveAsync(BuildFromForm());
+            _isError = false;
+            _statusMessage = "Settings saved.";
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _statusMessage = $"Failed to save settings: {ex.Message}";
+        }
+    }
+
+    private async Task SaveAndReconnectAsync()
+    {
+        await SaveSettingsAsync();
+        if (_isError)
+        {
+            return;
+        }
+
+        try
+        {
+            await HubClient.ConnectAsync();
+            _isError = false;
+            _statusMessage = "Settings saved and reconnected to game server.";
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _statusMessage = $"Settings saved, but reconnect failed: {ex.Message}";
+        }
+    }
+}

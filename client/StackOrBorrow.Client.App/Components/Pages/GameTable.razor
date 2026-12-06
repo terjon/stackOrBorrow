@@ -1,0 +1,615 @@
+@page "/table/{RoomId}"
+@inject IStackOrBorrowEngine Engine
+@inject IBotPlayer BotPlayer
+@inject LocalMovePreviewService PreviewService
+@inject GameHubClientService HubClient
+@inject ClientSettingsService SettingsService
+@inject DesktopNotificationService NotificationService
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<div class="table-layout">
+    <div class="table-board">
+        <header class="table-topbar">
+            <div class="table-title-group">
+                <h1>@(IsPracticeMode ? "Practice Match vs Bot" : $"Room {RoomId}")</h1>
+                @if (_state is not null)
+                {
+                    <span class="phase-pill">Turn @_state.TurnNumber • @_state.Phase</span>
+                    <span class="turn-indicator @(_preview.IsMyTurn ? "my-turn" : string.Empty)">
+                        @(_state.Phase == TurnPhase.GameOver
+                            ? $"Winner: {GetPlayerName(_state.WinnerPlayerId)}"
+                            : _preview.IsMyTurn
+                                ? "Your Turn"
+                                : $"Waiting for {_state.CurrentPlayer.DisplayName}")
+                    </span>
+                }
+            </div>
+
+            <div class="table-topbar-actions">
+                @if (IsPracticeMode)
+                {
+                    <button type="button" class="btn btn-secondary" @onclick="StartNewPracticeGame">New Practice Game</button>
+                }
+                <button type="button" class="btn btn-ghost" @onclick="LeaveTableAsync">Leave Table</button>
+            </div>
+        </header>
+
+        @if (!string.IsNullOrWhiteSpace(_feedbackMessage))
+        {
+            <div class="table-feedback @(_feedbackIsError ? "feedback-error" : "feedback-info")">
+                @_feedbackMessage
+            </div>
+        }
+
+        @if (_state is null)
+        {
+            <div class="empty-state-card">
+                <h3>Waiting for match state...</h3>
+                <p>Connecting to room <code>@RoomId</code>.</p>
+            </div>
+        }
+        else
+        {
+            <!-- Opponent Seats -->
+            <section class="opponents-row" aria-label="Opponents">
+                @foreach (var opponent in _state.Players.Where(p => p.PlayerId != _localPlayerId))
+                {
+                    var isCurrent = _state.CurrentPlayer.PlayerId == opponent.PlayerId;
+                    <div class="opponent-seat @(isCurrent ? "seat-active" : string.Empty)">
+                        <div class="seat-header">
+                            <span class="seat-name">
+                                @opponent.DisplayName
+                                @if (opponent.IsBot)
+                                {
+                                    <span class="bot-badge">BOT</span>
+                                }
+                            </span>
+                            <span class="seat-score">@opponent.Score pts • @opponent.Hand.Count cards</span>
+                        </div>
+
+                        <div class="seat-stacks">
+                            @if (opponent.TableStacks.Count == 0)
+                            {
+                                <span class="muted-hint">No stacks laid down</span>
+                            }
+                            else
+                            {
+                                @foreach (var stack in opponent.TableStacks)
+                                {
+                                    var isBorrowable = PreviewService.IsStackBorrowable(_preview, stack.StackId);
+                                    <StackPileView Stack="stack"
+                                                   IsBorrowable="isBorrowable"
+                                                   IsSelected="_selectedOpponentStackId == stack.StackId"
+                                                   OnStackClick="HandleOpponentStackClicked" />
+                                }
+                            }
+                        </div>
+                    </div>
+                }
+            </section>
+
+            <!-- Center Felt: Draw & Discard Piles -->
+            <section class="center-piles" aria-label="Draw and discard piles">
+                <div class="pile-slot">
+                    <span class="pile-label">Draw Pile (@_state.DrawPile.Count)</span>
+                    <CardView IsFaceDown="true"
+                              IsHighlighted="_preview.CanDrawFromDeck"
+                              IsInteractive="_preview.CanDrawFromDeck"
+                              OnCardClick="_ => DrawAsync(DrawSource.DrawPile)" />
+                    <button type="button"
+                            class="btn btn-sm btn-primary"
+                            disabled="@(!_preview.CanDrawFromDeck)"
+                            @onclick="() => DrawAsync(DrawSource.DrawPile)">
+                        Draw Deck
+                    </button>
+                </div>
+
+                <div class="pile-slot">
+                    <span class="pile-label">Discard Pile (@_state.DiscardPile.Count)</span>
+                    @if (_state.TopDiscard is not null)
+                    {
+                        <CardView Card="_state.TopDiscard"
+                                  IsHighlighted="_preview.CanDrawFromDiscard"
+                                  IsInteractive="_preview.CanDrawFromDiscard"
+                                  OnCardClick="_ => DrawAsync(DrawSource.DiscardPile)" />
+                    }
+                    else
+                    {
+                        <div class="empty-pile-placeholder">Empty</div>
+                    }
+                    <button type="button"
+                            class="btn btn-sm btn-secondary"
+                            disabled="@(!_preview.CanDrawFromDiscard)"
+                            @onclick="() => DrawAsync(DrawSource.DiscardPile)">
+                        Take Discard
+                    </button>
+                </div>
+            </section>
+
+            <!-- Local Player Matched Stacks -->
+            @if (LocalPlayer is not null)
+            {
+                <section class="own-stacks-section" aria-label="Your stacks">
+                    <div class="section-heading">
+                        <h2>Your Stacks (@LocalPlayer.Score / @_state.Rules.WinningScore pts)</h2>
+                    </div>
+
+                    <div class="seat-stacks">
+                        @if (LocalPlayer.TableStacks.Count == 0)
+                        {
+                            <span class="muted-hint">Select 2+ matching cards in hand to lay down your first stack.</span>
+                        }
+                        else
+                        {
+                            @foreach (var stack in LocalPlayer.TableStacks)
+                            {
+                                var isExtendable = PreviewService.IsStackExtendable(_preview, stack.StackId);
+                                <StackPileView Stack="stack"
+                                               IsExtendable="isExtendable"
+                                               IsSelected="_selectedOwnStackId == stack.StackId"
+                                               OnStackClick="HandleOwnStackClicked" />
+                            }
+                        }
+                    </div>
+                </section>
+
+                <!-- Local Player Hand & Action Bar -->
+                <section class="hand-section" aria-label="Your hand">
+                    <div class="action-bar">
+                        <button type="button"
+                                class="btn btn-primary"
+                                disabled="@(!CanCreateStackFromSelection)"
+                                @onclick="CreateStackAsync">
+                            Stack Selected (@_selectedHandCardIds.Count)
+                        </button>
+
+                        <button type="button"
+                                class="btn btn-secondary"
+                                disabled="@(!CanExtendSelectedStack)"
+                                @onclick="ExtendSelectedStackAsync">
+                            Extend Own Stack
+                        </button>
+
+                        <button type="button"
+                                class="btn btn-warning"
+                                disabled="@(!CanBorrowSelectedStack)"
+                                @onclick="BorrowFromSelectedOpponentStackAsync">
+                            Borrow Top Card
+                        </button>
+
+                        <button type="button"
+                                class="btn btn-danger"
+                                disabled="@(!CanDiscardSelectedCard)"
+                                @onclick="DiscardSelectedCardAsync">
+                            Discard &amp; End Turn
+                        </button>
+
+                        @if (_selectedHandCardIds.Count > 0 || _selectedOpponentStackId is not null || _selectedOwnStackId is not null)
+                        {
+                            <button type="button" class="btn btn-ghost" @onclick="ClearSelection">Clear Selection</button>
+                        }
+                    </div>
+
+                    <div class="player-hand">
+                        @foreach (var card in LocalPlayer.Hand.OrderBy(c => c.Rank).ThenBy(c => c.Suit))
+                        {
+                            var isSelected = _selectedHandCardIds.Contains(card.CardId);
+                            var isHighlighted = PreviewService.IsCardHighlighted(_preview, card.CardId);
+                            <CardView Card="card"
+                                      IsSelected="isSelected"
+                                      IsHighlighted="isHighlighted"
+                                      IsInteractive="_preview.IsMyTurn && _state.Phase == TurnPhase.ActionPhase"
+                                      OnCardClick="ToggleHandCardSelection" />
+                        }
+                    </div>
+                </section>
+            }
+        }
+    </div>
+
+    <!-- Room Chat Sidebar -->
+    <aside class="chat-sidebar" aria-label="Room chat">
+        <div class="chat-header">
+            <h3>Table Chat</h3>
+        </div>
+
+        <div class="chat-messages">
+            @if (_chatMessages.Count == 0)
+            {
+                <p class="muted-hint">No messages yet. Say hello!</p>
+            }
+            else
+            {
+                @foreach (var msg in _chatMessages)
+                {
+                    <div class="chat-bubble">
+                        <div class="chat-meta">
+                            <strong>@msg.SenderDisplayName</strong>
+                            <span>@msg.SentAtUtc.ToLocalTime().ToString("HH:mm")</span>
+                        </div>
+                        <p>@msg.Content</p>
+                    </div>
+                }
+            }
+        </div>
+
+        <div class="chat-input-row">
+            <input type="text"
+                   class="text-input"
+                   placeholder="Send a message..."
+                   @bind="_chatDraft"
+                   @onkeydown="HandleChatKeyDownAsync" />
+            <button type="button"
+                    class="btn btn-primary"
+                    disabled="@string.IsNullOrWhiteSpace(_chatDraft)"
+                    @onclick="SendChatAsync">
+                Send
+            </button>
+        </div>
+    </aside>
+</div>
+
+@code {
+    [Parameter] public string RoomId { get; set; } = "practice";
+
+    private bool IsPracticeMode => string.Equals(RoomId, "practice", StringComparison.OrdinalIgnoreCase);
+
+    private TableState? _state;
+    private MovePreviewSnapshot _preview = MovePreviewSnapshot.Empty();
+    private string _localPlayerId = "local-player";
+
+    private readonly HashSet<string> _selectedHandCardIds = new(StringComparer.Ordinal);
+    private string? _selectedOwnStackId;
+    private string? _selectedOpponentStackId;
+    private string? _selectedOpponentPlayerId;
+
+    private readonly List<ChatMessageDto> _chatMessages = [];
+    private string _chatDraft = string.Empty;
+    private string? _feedbackMessage;
+    private bool _feedbackIsError;
+
+    private PlayerSeat? LocalPlayer => _state?.Players.FirstOrDefault(p => p.PlayerId == _localPlayerId);
+
+    private bool CanCreateStackFromSelection =>
+        _state is not null
+        && _preview.IsMyTurn
+        && _state.Phase == TurnPhase.ActionPhase
+        && _selectedHandCardIds.Count >= _state.Rules.MinStackSize
+        && Engine.ValidateAction(_state, new CreateStackAction(_localPlayerId, _selectedHandCardIds.ToList())).IsValid;
+
+    private bool CanExtendSelectedStack =>
+        _state is not null
+        && _preview.IsMyTurn
+        && _state.Phase == TurnPhase.ActionPhase
+        && !string.IsNullOrWhiteSpace(_selectedOwnStackId)
+        && _selectedHandCardIds.Count > 0
+        && Engine.ValidateAction(_state, new AddToStackAction(_localPlayerId, _selectedOwnStackId, _selectedHandCardIds.ToList())).IsValid;
+
+    private bool CanBorrowSelectedStack =>
+        _state is not null
+        && _preview.IsMyTurn
+        && _state.Phase == TurnPhase.ActionPhase
+        && !string.IsNullOrWhiteSpace(_selectedOpponentStackId)
+        && PreviewService.IsStackBorrowable(_preview, _selectedOpponentStackId);
+
+    private bool CanDiscardSelectedCard =>
+        _state is not null
+        && _preview.IsMyTurn
+        && _state.Phase == TurnPhase.ActionPhase
+        && _selectedHandCardIds.Count == 1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await SettingsService.LoadAsync();
+
+        HubClient.TableStateUpdated += OnTableStateUpdated;
+        HubClient.ChatMessageReceived += OnChatMessageReceived;
+        HubClient.RoomForceClosed += OnRoomForceClosed;
+
+        if (IsPracticeMode)
+        {
+            StartNewPracticeGame();
+        }
+    }
+
+    private void StartNewPracticeGame()
+    {
+        _localPlayerId = "local-player";
+        var playerName = SettingsService.Current.PlayerDisplayName;
+
+        _state = Engine.CreateNewGame(
+            gameId: $"practice-{Guid.NewGuid().ToString("N")[..6]}",
+            players:
+            [
+                (_localPlayerId, playerName, false),
+                ("bot-greedy", "GreedyBot", true)
+            ]);
+
+        ClearSelection();
+        RecomputePreview();
+        _feedbackIsError = false;
+        _feedbackMessage = "Practice match started. Draw a card from the deck or discard pile to begin your turn.";
+    }
+
+    private void RecomputePreview()
+    {
+        _preview = PreviewService.ComputePreview(_state, _localPlayerId);
+    }
+
+    private void ToggleHandCardSelection(Card card)
+    {
+        if (!_selectedHandCardIds.Add(card.CardId))
+        {
+            _selectedHandCardIds.Remove(card.CardId);
+        }
+    }
+
+    private void HandleOwnStackClicked(MatchedStack stack)
+    {
+        _selectedOwnStackId = _selectedOwnStackId == stack.StackId ? null : stack.StackId;
+    }
+
+    private void HandleOpponentStackClicked(MatchedStack stack)
+    {
+        if (_selectedOpponentStackId == stack.StackId)
+        {
+            _selectedOpponentStackId = null;
+            _selectedOpponentPlayerId = null;
+        }
+        else
+        {
+            _selectedOpponentStackId = stack.StackId;
+            _selectedOpponentPlayerId = stack.OwnerPlayerId;
+        }
+    }
+
+    private void ClearSelection()
+    {
+        _selectedHandCardIds.Clear();
+        _selectedOwnStackId = null;
+        _selectedOpponentStackId = null;
+        _selectedOpponentPlayerId = null;
+    }
+
+    private Task DrawAsync(DrawSource source) =>
+        SubmitGameActionAsync(new DrawCardAction(_localPlayerId, source));
+
+    private Task CreateStackAsync() =>
+        SubmitGameActionAsync(new CreateStackAction(_localPlayerId, _selectedHandCardIds.ToList()));
+
+    private Task ExtendSelectedStackAsync() =>
+        string.IsNullOrWhiteSpace(_selectedOwnStackId)
+            ? Task.CompletedTask
+            : SubmitGameActionAsync(new AddToStackAction(_localPlayerId, _selectedOwnStackId, _selectedHandCardIds.ToList()));
+
+    private Task BorrowFromSelectedOpponentStackAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_selectedOpponentStackId) || string.IsNullOrWhiteSpace(_selectedOpponentPlayerId))
+        {
+            return Task.CompletedTask;
+        }
+
+        var legalBorrows = PreviewService.GetBorrowsForStack(_preview, _selectedOpponentStackId);
+        var chosen = legalBorrows.FirstOrDefault(b =>
+                (!string.IsNullOrWhiteSpace(_selectedOwnStackId) && b.DestinationStackId == _selectedOwnStackId)
+                || (!string.IsNullOrWhiteSpace(b.HandCardId) && _selectedHandCardIds.Contains(b.HandCardId)))
+            ?? legalBorrows.FirstOrDefault();
+
+        return chosen is null ? Task.CompletedTask : SubmitGameActionAsync(chosen);
+    }
+
+    private Task DiscardSelectedCardAsync()
+    {
+        var cardId = _selectedHandCardIds.FirstOrDefault();
+        return string.IsNullOrWhiteSpace(cardId)
+            ? Task.CompletedTask
+            : SubmitGameActionAsync(new DiscardCardAction(_localPlayerId, cardId));
+    }
+
+    private async Task SubmitGameActionAsync(GameAction action)
+    {
+        if (_state is null)
+        {
+            return;
+        }
+
+        if (IsPracticeMode)
+        {
+            var result = Engine.ApplyAction(_state, action);
+            if (!result.Success)
+            {
+                _feedbackIsError = true;
+                _feedbackMessage = result.Validation.ErrorMessage ?? "Illegal move.";
+                return;
+            }
+
+            _state = result.State;
+            ClearSelection();
+            RecomputePreview();
+            _feedbackIsError = false;
+            _feedbackMessage = FormatEvents(result.Events);
+
+            await RunPracticeBotTurnsAsync();
+        }
+        else
+        {
+            try
+            {
+                var result = await HubClient.SubmitActionAsync(new SubmitActionRequest(RoomId, action));
+                if (!result.Success)
+                {
+                    _feedbackIsError = true;
+                    _feedbackMessage = result.ErrorMessage ?? "Action rejected by server.";
+                    return;
+                }
+
+                if (result.UpdatedState is not null)
+                {
+                    _state = result.UpdatedState;
+                    ClearSelection();
+                    RecomputePreview();
+                    _feedbackIsError = false;
+                    _feedbackMessage = FormatEvents(result.Events);
+                }
+            }
+            catch (Exception ex)
+            {
+                _feedbackIsError = true;
+                _feedbackMessage = $"Failed to submit action: {ex.Message}";
+            }
+        }
+    }
+
+    private async Task RunPracticeBotTurnsAsync()
+    {
+        while (_state is not null
+            && _state.Phase != TurnPhase.GameOver
+            && _state.CurrentPlayer.IsBot)
+        {
+            var botId = _state.CurrentPlayer.PlayerId;
+            var botAction = BotPlayer.ChooseNextAction(_state, botId);
+            if (botAction is null)
+            {
+                break;
+            }
+
+            var botResult = Engine.ApplyAction(_state, botAction);
+            if (!botResult.Success)
+            {
+                break;
+            }
+
+            _state = botResult.State;
+
+            if (botResult.Events.OfType<CardBorrowedEvent>().Any(e => e.VictimPlayerId == _localPlayerId))
+            {
+                await NotificationService.ShowAsync(new NotificationPayload(
+                    NotificationType.StackBorrowed,
+                    "Stack Borrowed!",
+                    "GreedyBot borrowed a card from one of your unlocked stacks.",
+                    RoomId,
+                    DateTimeOffset.UtcNow));
+            }
+        }
+
+        RecomputePreview();
+    }
+
+    private async Task SendChatAsync()
+    {
+        var content = _chatDraft.Trim();
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return;
+        }
+
+        _chatDraft = string.Empty;
+
+        if (IsPracticeMode)
+        {
+            _chatMessages.Add(new ChatMessageDto(
+                MessageId: Guid.NewGuid().ToString("N")[..8],
+                RoomId: RoomId,
+                SenderPlayerId: _localPlayerId,
+                SenderDisplayName: SettingsService.Current.PlayerDisplayName,
+                Content: content,
+                SentAtUtc: DateTimeOffset.UtcNow));
+            return;
+        }
+
+        try
+        {
+            await HubClient.SendChatMessageAsync(RoomId, content);
+        }
+        catch (Exception ex)
+        {
+            _feedbackIsError = true;
+            _feedbackMessage = $"Chat send failed: {ex.Message}";
+        }
+    }
+
+    private async Task HandleChatKeyDownAsync(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter")
+        {
+            await SendChatAsync();
+        }
+    }
+
+    private async Task LeaveTableAsync()
+    {
+        if (!IsPracticeMode && HubClient.IsConnected)
+        {
+            try
+            {
+                await HubClient.LeaveRoomAsync(RoomId);
+            }
+            catch
+            {
+                // Ignore disconnect errors when navigating away
+            }
+        }
+
+        Navigation.NavigateTo("/");
+    }
+
+    private string GetPlayerName(string? playerId) =>
+        _state?.Players.FirstOrDefault(p => p.PlayerId == playerId)?.DisplayName ?? "Unknown";
+
+    private static string FormatEvents(IReadOnlyList<GameEvent> events)
+    {
+        if (events.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return events[^1] switch
+        {
+            GameWonEvent won => $"Match complete! Winning score: {won.WinningScore} pts.",
+            StackLockedEvent locked => $"Stack of {locked.Rank}s locked for +4 bonus points!",
+            CardBorrowedEvent borrowed => $"Borrowed {borrowed.BorrowedCard.DisplayLabel}!",
+            StackCreatedEvent created => $"Created stack of {created.Stack.MatchedRank}s.",
+            StackExtendedEvent extended => $"Extended stack with {extended.AddedCards.Count} card(s).",
+            CardDrawnEvent => "Card drawn. Stack, borrow, or discard to end your turn.",
+            TurnAdvancedEvent advanced => $"Turn {advanced.TurnNumber} started.",
+            _ => "Move applied."
+        };
+    }
+
+    private void OnTableStateUpdated(TableState state, ActionResultDto lastAction)
+    {
+        _state = state;
+        ClearSelection();
+        RecomputePreview();
+        _feedbackIsError = !lastAction.Success;
+        _feedbackMessage = lastAction.Success ? FormatEvents(lastAction.Events) : lastAction.ErrorMessage;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnChatMessageReceived(ChatMessageDto message)
+    {
+        if (string.Equals(message.RoomId, RoomId, StringComparison.Ordinal))
+        {
+            _chatMessages.Add(message);
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OnRoomForceClosed(string roomId, string reason)
+    {
+        if (string.Equals(roomId, RoomId, StringComparison.Ordinal))
+        {
+            _feedbackIsError = true;
+            _feedbackMessage = $"Room closed by server: {reason}";
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    public void Dispose()
+    {
+        HubClient.TableStateUpdated -= OnTableStateUpdated;
+        HubClient.ChatMessageReceived -= OnChatMessageReceived;
+        HubClient.RoomForceClosed -= OnRoomForceClosed;
+    }
+}

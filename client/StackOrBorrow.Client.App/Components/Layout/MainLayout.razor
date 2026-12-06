@@ -1,0 +1,70 @@
+@inherits LayoutComponentBase
+@inject ClientSettingsService SettingsService
+@inject GameHubClientService HubClient
+@implements IDisposable
+
+<div class="app-shell theme-@_theme">
+    <header class="top-nav">
+        <div class="nav-brand">
+            <span class="brand-emblem" aria-hidden="true">♠</span>
+            <span class="brand-title">Stack Or Borrow</span>
+        </div>
+
+        <nav class="nav-links" aria-label="Main navigation">
+            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">Lobby</NavLink>
+            <NavLink class="nav-link" href="table/practice">Practice Table</NavLink>
+            <NavLink class="nav-link" href="settings">Settings</NavLink>
+        </nav>
+
+        <div class="nav-status">
+            <span class="status-pill @GetConnectionClass()">
+                <span class="status-dot"></span>
+                @_connectionState
+            </span>
+        </div>
+    </header>
+
+    <main class="app-content">
+        @Body
+    </main>
+</div>
+
+@code {
+    private string _theme = "dark";
+    private HubConnectionState _connectionState = HubConnectionState.Disconnected;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var settings = await SettingsService.LoadAsync();
+        _theme = settings.Theme;
+        _connectionState = HubClient.LobbyState;
+
+        SettingsService.SettingsChanged += OnSettingsChanged;
+        HubClient.ConnectionStateChanged += OnConnectionStateChanged;
+    }
+
+    private void OnSettingsChanged(ClientSettings settings)
+    {
+        _theme = settings.Theme;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnConnectionStateChanged(HubConnectionState state)
+    {
+        _connectionState = state;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private string GetConnectionClass() => _connectionState switch
+    {
+        HubConnectionState.Connected => "status-connected",
+        HubConnectionState.Reconnecting => "status-reconnecting",
+        _ => "status-disconnected"
+    };
+
+    public void Dispose()
+    {
+        SettingsService.SettingsChanged -= OnSettingsChanged;
+        HubClient.ConnectionStateChanged -= OnConnectionStateChanged;
+    }
+}

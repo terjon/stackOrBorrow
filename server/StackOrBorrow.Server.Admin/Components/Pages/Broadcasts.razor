@@ -1,0 +1,65 @@
+@page "/broadcasts"
+@inject AdminApiClient ApiClient
+
+<PageTitle>Broadcasts - Stack Or Borrow Admin</PageTitle>
+
+<div class="page-header">
+    <h1>Global Broadcasts</h1>
+</div>
+
+@if (!string.IsNullOrEmpty(_statusMessage))
+{
+    <div class="status-banner">@_statusMessage</div>
+}
+
+<div class="card">
+    <div class="form-row">
+        <input class="input" style="width: 100%;" @bind="_title" placeholder="Announcement title (e.g., Scheduled Maintenance)" />
+    </div>
+    <div class="form-row">
+        <textarea class="textarea" @bind="_message" placeholder="Write a message to broadcast to all connected players..."></textarea>
+    </div>
+    <div class="form-row" style="align-items: center;">
+        <label style="display: flex; align-items: center; gap: 0.4rem;">
+            <input type="checkbox" @bind="_flashAttention" />
+            Flash client attention / system notification
+        </label>
+    </div>
+    <button class="btn" @onclick="SendBroadcastAsync">Send Global Announcement</button>
+</div>
+
+@code {
+    private string _title = string.Empty;
+    private string _message = string.Empty;
+    private bool _flashAttention = true;
+    private string? _statusMessage;
+
+    private async Task SendBroadcastAsync()
+    {
+        _statusMessage = null;
+        if (string.IsNullOrWhiteSpace(_title) || string.IsNullOrWhiteSpace(_message))
+        {
+            _statusMessage = "Please enter both a title and a message.";
+            return;
+        }
+
+        try
+        {
+            var ok = await ApiClient.SendBroadcastAsync(new AdminAnnouncementRequest(_title.Trim(), _message.Trim(), _flashAttention));
+            if (ok)
+            {
+                _statusMessage = "Announcement broadcast to all connected clients.";
+                _title = string.Empty;
+                _message = string.Empty;
+            }
+            else
+            {
+                _statusMessage = "Failed to send broadcast. Verify admin authentication.";
+            }
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Broadcast error: {ex.Message}";
+        }
+    }
+}

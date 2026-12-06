@@ -1,0 +1,102 @@
+@page "/"
+@implements IDisposable
+@inject AdminApiClient ApiClient
+@inject AdminHubConnectionService HubService
+
+<PageTitle>Dashboard - Stack Or Borrow Admin</PageTitle>
+
+<div class="page-header">
+    <h1>Server Dashboard</h1>
+    <button class="btn btn-secondary" @onclick="RefreshAsync">Refresh</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_statusMessage))
+{
+    <div class="status-banner">@_statusMessage</div>
+}
+
+<div class="metrics-grid">
+    <div class="card">
+        <div class="metric-label">Active Rooms</div>
+        <div class="metric-value">@(_metrics?.ActiveRoomCount ?? 0)</div>
+    </div>
+    <div class="card">
+        <div class="metric-label">Connected Players</div>
+        <div class="metric-value">@(_metrics?.ConnectedPlayerCount ?? 0)</div>
+    </div>
+    <div class="card">
+        <div class="metric-label">Active Matches</div>
+        <div class="metric-value">@(_metrics?.ActiveMatchCount ?? 0)</div>
+    </div>
+    <div class="card">
+        <div class="metric-label">Server Uptime</div>
+        <div class="metric-value">@FormatUptime(_metrics?.Uptime)</div>
+    </div>
+</div>
+
+<div class="card">
+    <h3>Telemetry Status</h3>
+    <p style="color: var(--muted);">
+        Last captured: @(_metrics?.CapturedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "Never")
+    </p>
+</div>
+
+@code {
+    private ServerMetricsDto? _metrics;
+    private string? _statusMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        HubService.OnMetricsUpdated += HandleMetricsUpdated;
+        _metrics = HubService.LatestMetrics;
+
+        if (ApiClient.HasToken)
+        {
+            await RefreshAsync();
+            if (!HubService.IsConnected)
+            {
+                try
+                {
+                    await HubService.ConnectAsync();
+                }
+                catch (Exception ex)
+                {
+                    _statusMessage = $"Live hub connection failed: {ex.Message}";
+                }
+            }
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        _statusMessage = null;
+        try
+        {
+            _metrics = await ApiClient.GetMetricsAsync();
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Failed to fetch metrics: {ex.Message}";
+        }
+    }
+
+    private void HandleMetricsUpdated(ServerMetricsDto metrics)
+    {
+        _metrics = metrics;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private static string FormatUptime(TimeSpan? uptime)
+    {
+        if (uptime is null) return "--:--:--";
+        var ts = uptime.Value;
+        return ts.Days > 0
+            ? $"{ts.Days}d {ts.Hours:D2}h {ts.Minutes:D2}m"
+            : $"{ts.Hours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}";
+    }
+
+    public void Dispose()
+    {
+        HubService.OnMetricsUpdated -= HandleMetricsUpdated;
+    }
+}

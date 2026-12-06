@@ -1,0 +1,31 @@
+# .NET / Visual Studio
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+
+# Databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Electron / Node
+node_modules/
+dist/
+electron.manifest.lock
+client/StackOrBorrow.Client.App/obj/Host/
+client/StackOrBorrow.Client.App/bin/Desktop/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

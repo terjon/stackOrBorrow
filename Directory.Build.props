@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- Repository uses SHA-256 Git commit hashes, which Microsoft.SourceLink.GitHub rejects -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,137 @@
+@page "/moderation"
+@inject AdminApiClient ApiClient
+
+<PageTitle>Moderation - Stack Or Borrow Admin</PageTitle>
+
+<div class="page-header">
+    <h1>Player Moderation</h1>
+</div>
+
+@if (!string.IsNullOrEmpty(_statusMessage))
+{
+    <div class="status-banner">@_statusMessage</div>
+}
+
+<div class="card">
+    <div class="form-row">
+        <input class="input" style="min-width: 260px;" @bind="_searchQuery" placeholder="Search by display name, username, or ID..." />
+        <button class="btn" @onclick="SearchAsync">Search Players</button>
+    </div>
+
+    <div class="form-row">
+        <input class="input" style="min-width: 260px;" @bind="_reason" placeholder="Moderation reason" />
+        <input class="input" @bind="_roomId" placeholder="Optional Room ID (for Kick)" />
+    </div>
+</div>
+
+<div class="card">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Player</th>
+                <th>Status</th>
+                <th>Flags</th>
+                <th>Last Seen</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_players.Count == 0)
+            {
+                <tr>
+                    <td colspan="5" style="color: var(--muted);">No players matched.</td>
+                </tr>
+            }
+            else
+            {
+                @foreach (var player in _players)
+                {
+                    <tr>
+                        <td><strong>@player.DisplayName</strong><br /><small style="color: var(--muted);">@player.UserId</small></td>
+                        <td>
+                            @if (player.IsOnline)
+                            {
+                                <span class="badge badge-online">Online</span>
+                            }
+                            else
+                            {
+                                <span class="badge badge-offline">Offline</span>
+                            }
+                        </td>
+                        <td>
+                            @if (player.IsMuted) { <span class="badge badge-warn">Muted</span> }
+                            @if (player.IsBanned) { <span class="badge badge-danger">Banned</span> }
+                        </td>
+                        <td>@(player.LastSeenUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "Never")</td>
+                        <td>
+                            <button class="btn btn-secondary" @onclick="() => ModerateAsync(player.UserId, ModerationActionType.Warn)">Warn</button>
+                            <button class="btn btn-secondary" @onclick="() => ModerateAsync(player.UserId, ModerationActionType.Mute)">Mute</button>
+                            <button class="btn btn-secondary" @onclick="() => ModerateAsync(player.UserId, ModerationActionType.Kick)">Kick</button>
+                            @if (player.IsBanned)
+                            {
+                                <button class="btn" @onclick="() => ModerateAsync(player.UserId, ModerationActionType.Unban)">Unban</button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-danger" @onclick="() => ModerateAsync(player.UserId, ModerationActionType.Ban)">Ban</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private string _searchQuery = string.Empty;
+    private string _reason = "Violation of server rules";
+    private string? _roomId;
+    private IReadOnlyList<PlayerModerationSummaryDto> _players = [];
+    private string? _statusMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (ApiClient.HasToken)
+        {
+            await SearchAsync();
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        _statusMessage = null;
+        try
+        {
+            _players = await ApiClient.SearchPlayersAsync(_searchQuery);
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Search failed: {ex.Message}";
+        }
+    }
+
+    private async Task ModerateAsync(string userId, ModerationActionType actionType)
+    {
+        _statusMessage = null;
+        try
+        {
+            var request = new ModerationActionRequest(
+                userId,
+                actionType,
+                string.IsNullOrWhiteSpace(_reason) ? $"Admin action: {actionType}" : _reason.Trim(),
+                string.IsNullOrWhiteSpace(_roomId) ? null : _roomId.Trim());
+
+            var ok = await ApiClient.ApplyModerationAsync(request);
+            _statusMessage = ok
+                ? $"Applied {actionType} to user {userId}."
+                : $"Failed to apply {actionType} to user {userId}.";
+
+            await SearchAsync();
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Moderation request failed: {ex.Message}";
+        }
+    }
+}
