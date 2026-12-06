@@ -1,0 +1,184 @@
+@*
+ * File: Logs.razor
+ * Purpose: Admin observability page for querying, filtering, and inspecting structured SQLite server logs.
+ * Structure:
+ *   - Filter controls for log level, room ID, player ID, correlation ID, and row limit
+ *   - Expandable detail inspector card showing metadata, payload JSON, and exception stack traces
+ *   - Tabular log listing with severity badges and @code block driving AdminApiClient queries
+ *@
+@page "/logs"
+@inject AdminApiClient ApiClient
+
+<PageTitle>Observability Logs - Stack Or Borrow Admin</PageTitle>
+
+<div class="page-header">
+    <h1>SQLite Observability Logs</h1>
+    <button class="btn btn-secondary" @onclick="LoadLogsAsync">Refresh</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_statusMessage))
+{
+    <div class="status-banner">@_statusMessage</div>
+}
+
+<div class="card">
+    <div class="form-row">
+        <select class="select" @bind="_levelFilter">
+            <option value="">All Levels</option>
+            <option value="Information">Information</option>
+            <option value="Warning">Warning</option>
+            <option value="Error">Error</option>
+            <option value="Critical">Critical</option>
+        </select>
+
+        <input class="input" placeholder="Room ID" @bind="_roomIdFilter" />
+        <input class="input" placeholder="Player ID" @bind="_playerIdFilter" />
+        <input class="input" placeholder="Correlation ID" @bind="_correlationIdFilter" />
+
+        <select class="select" @bind="_take">
+            <option value="50">50 rows</option>
+            <option value="100">100 rows</option>
+            <option value="250">250 rows</option>
+            <option value="500">500 rows</option>
+        </select>
+
+        <button class="btn" @onclick="LoadLogsAsync">Filter</button>
+        <button class="btn btn-secondary" @onclick="ClearFiltersAsync">Clear</button>
+    </div>
+</div>
+
+@if (_selectedLog is not null)
+{
+    <div class="card">
+        <div class="page-header">
+            <h3>Log Entry #@_selectedLog.Id (@_selectedLog.Level)</h3>
+            <button class="btn btn-secondary" @onclick="() => _selectedLog = null">Close</button>
+        </div>
+        <p>
+            <strong>Timestamp:</strong> @_selectedLog.TimestampUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff") |
+            <strong>Category:</strong> @_selectedLog.Category |
+            <strong>Event:</strong> @(_selectedLog.EventName ?? "-")
+        </p>
+        <p>
+            <strong>Correlation ID:</strong> @(_selectedLog.CorrelationId ?? "-") |
+            <strong>Room ID:</strong> @(_selectedLog.RoomId ?? "-") |
+            <strong>Player ID:</strong> @(_selectedLog.PlayerId ?? "-")
+        </p>
+        <p><strong>Message:</strong> @_selectedLog.Message</p>
+
+        @if (!string.IsNullOrWhiteSpace(_selectedLog.PayloadJson))
+        {
+            <h4>Payload JSON</h4>
+            <pre style="background: var(--bg); padding: 0.75rem; border-radius: 6px; overflow-x: auto; border: 1px solid var(--border);">@_selectedLog.PayloadJson</pre>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_selectedLog.ExceptionDetails))
+        {
+            <h4>Exception Details</h4>
+            <pre style="background: var(--bg); padding: 0.75rem; border-radius: 6px; overflow-x: auto; border: 1px solid var(--danger); color: var(--danger);">@_selectedLog.ExceptionDetails</pre>
+        }
+    </div>
+}
+
+<div class="card">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Time</th>
+                <th>Level</th>
+                <th>Event / Category</th>
+                <th>Correlation</th>
+                <th>Room / Player</th>
+                <th>Message</th>
+                <th>Details</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_logs.Count == 0)
+            {
+                <tr>
+                    <td colspan="7" style="color: var(--muted);">No observability logs match the current filter.</td>
+                </tr>
+            }
+            else
+            {
+                @foreach (var log in _logs)
+                {
+                    <tr>
+                        <td style="white-space: nowrap;">@log.TimestampUtc.ToLocalTime().ToString("HH:mm:ss.fff")</td>
+                        <td><span class="badge @GetLevelBadgeClass(log.Level)">@log.Level</span></td>
+                        <td>
+                            <strong>@(log.EventName ?? "-")</strong><br />
+                            <small style="color: var(--muted);">@log.Category</small>
+                        </td>
+                        <td><small>@(log.CorrelationId ?? "-")</small></td>
+                        <td>
+                            <small>R: @(log.RoomId ?? "-")</small><br />
+                            <small style="color: var(--muted);">P: @(log.PlayerId ?? "-")</small>
+                        </td>
+                        <td>@log.Message</td>
+                        <td>
+                            <button class="btn btn-secondary" @onclick="() => _selectedLog = log">Inspect</button>
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private IReadOnlyList<ObservabilityLogDto> _logs = [];
+    private ObservabilityLogDto? _selectedLog;
+    private string? _levelFilter;
+    private string? _roomIdFilter;
+    private string? _playerIdFilter;
+    private string? _correlationIdFilter;
+    private int _take = 100;
+    private string? _statusMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (ApiClient.HasToken)
+        {
+            await LoadLogsAsync();
+        }
+    }
+
+    private async Task LoadLogsAsync()
+    {
+        _statusMessage = null;
+        try
+        {
+            _logs = await ApiClient.GetObservabilityLogsAsync(
+                _levelFilter,
+                _roomIdFilter,
+                _playerIdFilter,
+                _correlationIdFilter,
+                _take);
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Failed to load observability logs: {ex.Message}";
+        }
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _levelFilter = null;
+        _roomIdFilter = null;
+        _playerIdFilter = null;
+        _correlationIdFilter = null;
+        _take = 100;
+        _selectedLog = null;
+        await LoadLogsAsync();
+    }
+
+    private static string GetLevelBadgeClass(string level) => level switch
+    {
+        "Error" or "Critical" => "badge-danger",
+        "Warning" => "badge-warn",
+        "Information" => "badge-online",
+        _ => "badge-offline"
+    };
+}

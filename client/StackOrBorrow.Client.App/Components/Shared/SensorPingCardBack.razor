@@ -1,0 +1,134 @@
+@*
+ * File: SensorPingCardBack.razor
+ * Purpose: Renders the face-down Deep Space Deck card back with a 3-ring SVG Sensor Ping radar, orbital suit pips, and colorblind-accessible short-code legend.
+ * Structure:
+ *   - Markup: Interactive button wrapping a 140x200 SVG card shell with three concentric suit rings, orbital node icons, legend badges, depleted state, and optional deck counter
+ *   - @code: Unique SVG gradient ID generation, parameters (Ping, DeckCount, IsInteractive, IsCompact, OnClick), accessible AriaLabel, and click handler
+ *@
+@using StackOrBorrow.Client.App.Services
+@using StackOrBorrow.Core.Models
+
+<button type="button"
+        class="sensor-ping-card @(IsInteractive ? "sensor-ping-interactive" : string.Empty) @(IsCompact ? "sensor-ping-compact" : string.Empty)"
+        disabled="@(!IsInteractive || Ping is null)"
+        @onclick="HandleClickAsync"
+        aria-label="@AriaLabel">
+    <svg viewBox="0 0 140 200" class="sensor-ping-svg" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+            <radialGradient id="@_bgId" cx="50%" cy="48%" r="65%">
+                <stop offset="0%" stop-color="#1E293B" />
+                <stop offset="65%" stop-color="#0B1120" />
+                <stop offset="100%" stop-color="#020617" />
+            </radialGradient>
+        </defs>
+
+        <!-- Card shell -->
+        <rect x="2" y="2" width="136" height="196" rx="12" fill="url(#@_bgId)" stroke="#38BDF8" stroke-opacity="0.55" stroke-width="2" />
+        <rect x="8" y="8" width="124" height="184" rx="8" fill="none" stroke="#38BDF8" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 3" />
+
+        <!-- Header -->
+        <text x="70" y="24" text-anchor="middle" fill="#94A3B8" font-size="8.5" font-weight="700" font-family="monospace" letter-spacing="1.2">SENSOR PING</text>
+
+        @if (Ping is not null)
+        {
+            var s1 = StellarSuitMetadata.Get(Ping.Suit1);
+            var s2 = StellarSuitMetadata.Get(Ping.Suit2);
+            var s3 = StellarSuitMetadata.Get(Ping.Suit3);
+
+            <!-- Concentric / interlocking 3 orbital rings -->
+            <circle class="orbital-ring orbital-ring-1"
+                    data-ring-index="1"
+                    data-suit="@Ping.Suit1"
+                    cx="70" cy="95" r="46"
+                    fill="none"
+                    stroke="@s1.PrimaryHex"
+                    stroke-width="4.5"
+                    stroke-opacity="0.92" />
+
+            <circle class="orbital-ring orbital-ring-2"
+                    data-ring-index="2"
+                    data-suit="@Ping.Suit2"
+                    cx="70" cy="95" r="33"
+                    fill="none"
+                    stroke="@s2.PrimaryHex"
+                    stroke-width="4.5"
+                    stroke-opacity="0.92" />
+
+            <circle class="orbital-ring orbital-ring-3"
+                    data-ring-index="3"
+                    data-suit="@Ping.Suit3"
+                    cx="70" cy="95" r="20"
+                    fill="none"
+                    stroke="@s3.PrimaryHex"
+                    stroke-width="4.5"
+                    stroke-opacity="0.92" />
+
+            <!-- Center sensor core -->
+            <circle cx="70" cy="95" r="7" fill="#38BDF8" fill-opacity="0.25" stroke="#7DD3FC" stroke-width="1.5" />
+            <circle cx="70" cy="95" r="2.5" fill="#E0F2FE" />
+
+            <!-- Orbital node pips along each ring -->
+            <g class="orbital-pip" data-suit="@Ping.Suit1">
+                <circle cx="70" cy="49" r="10" fill="#0B1120" stroke="@s1.AccentHex" stroke-width="1.5" />
+                <use href="@s1.AtlasHref" x="62" y="41" width="16" height="16" />
+            </g>
+
+            <g class="orbital-pip" data-suit="@Ping.Suit2">
+                <circle cx="99" cy="111" r="10" fill="#0B1120" stroke="@s2.AccentHex" stroke-width="1.5" />
+                <use href="@s2.AtlasHref" x="91" y="103" width="16" height="16" />
+            </g>
+
+            <g class="orbital-pip" data-suit="@Ping.Suit3">
+                <circle cx="52" cy="105" r="10" fill="#0B1120" stroke="@s3.AccentHex" stroke-width="1.5" />
+                <use href="@s3.AtlasHref" x="44" y="97" width="16" height="16" />
+            </g>
+
+            <!-- Colorblind-accessible suit short-code legend row -->
+            <g class="ping-legend">
+                <rect x="13" y="156" width="35" height="22" rx="5" fill="@s1.PrimaryHex" fill-opacity="0.22" stroke="@s1.PrimaryHex" stroke-width="1.2" />
+                <text x="30.5" y="171" text-anchor="middle" fill="@s1.AccentHex" font-size="10" font-weight="700" font-family="monospace">@s1.ShortCode</text>
+
+                <rect x="52.5" y="156" width="35" height="22" rx="5" fill="@s2.PrimaryHex" fill-opacity="0.22" stroke="@s2.PrimaryHex" stroke-width="1.2" />
+                <text x="70" y="171" text-anchor="middle" fill="@s2.AccentHex" font-size="10" font-weight="700" font-family="monospace">@s2.ShortCode</text>
+
+                <rect x="92" y="156" width="35" height="22" rx="5" fill="@s3.PrimaryHex" fill-opacity="0.22" stroke="@s3.PrimaryHex" stroke-width="1.2" />
+                <text x="109.5" y="171" text-anchor="middle" fill="@s3.AccentHex" font-size="10" font-weight="700" font-family="monospace">@s3.ShortCode</text>
+            </g>
+        }
+        else
+        {
+            <g>
+                <circle cx="70" cy="95" r="34" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="6 4" />
+                <text x="70" y="99" text-anchor="middle" fill="#64748B" font-size="11" font-family="monospace">DEPLETED</text>
+            </g>
+        }
+
+        @if (DeckCount.HasValue)
+        {
+            <g>
+                <text x="70" y="189" text-anchor="middle" fill="#64748B" font-size="8.5" font-family="monospace">DECK: @DeckCount.Value</text>
+            </g>
+        }
+    </svg>
+</button>
+
+@code {
+    private readonly string _instanceKey = Guid.NewGuid().ToString("N")[..6];
+
+    [Parameter] public SensorPing? Ping { get; set; }
+    [Parameter] public int? DeckCount { get; set; }
+    [Parameter] public bool IsInteractive { get; set; }
+    [Parameter] public bool IsCompact { get; set; }
+    [Parameter] public EventCallback OnClick { get; set; }
+
+    private string _bgId => $"sp-bg-{_instanceKey}";
+
+    private string AriaLabel => Ping is null
+        ? "Deep Space Deck depleted"
+        : $"Sensor Ping: {StellarSuitMetadata.Get(Ping.Suit1).DisplayName}, {StellarSuitMetadata.Get(Ping.Suit2).DisplayName}, {StellarSuitMetadata.Get(Ping.Suit3).DisplayName}";
+
+    private Task HandleClickAsync() =>
+        IsInteractive && Ping is not null && OnClick.HasDelegate
+            ? OnClick.InvokeAsync()
+            : Task.CompletedTask;
+}

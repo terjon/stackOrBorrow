@@ -1,3 +1,10 @@
+@*
+ * File: GameTable.razor
+ * Purpose: Interactive game table page supporting both offline practice matches against bots and live online multiplayer matches over SignalR.
+ * Structure:
+ *   - Markup: Top bar and active turn banner, staging lobby view, rival seats grid, center Deep Space Deck and Harvest console, local commander bay/vault, flight log & comms sidebar, and Hardcore Telemetry suit picker modal
+ *   - @code: Practice engine and bot turn loop, SignalR action/chat/room event handling, staged maneuver animations, tactical move preview recomputation, desktop notifications, and disposal
+ *@
 @page "/table/{RoomId}"
 @inject IStackOrBorrowEngine Engine
 @inject IBotPlayer BotPlayer
@@ -12,16 +19,32 @@
     <div class="table-board">
         <header class="table-topbar">
             <div class="table-title-group">
-                <h1>@(IsPracticeMode ? "Practice Match vs Bot" : $"Room {RoomId}")</h1>
-                @if (_state is not null)
+                <h1>@(IsPracticeMode ? PracticeTitle : $"Sector {RoomId}")</h1>
+                @if (_tableView is not null)
                 {
-                    <span class="phase-pill">Turn @_state.TurnNumber • @_state.Phase</span>
+                    <span class="phase-pill">Turn @_tableView.TurnNumber • @_tableView.Phase</span>
+                    <span class="phase-pill">Vault Goal: @_tableView.WinningVaultTarget</span>
+                    @if (_tableView.DuelChainPiracyActive)
+                    {
+                        <span class="rule-pill rule-chain">Chain Piracy</span>
+                    }
+                    @if (_tableView.Rules.HardcoreTelemetry)
+                    {
+                        <span class="rule-pill rule-hardcore">Hardcore Telemetry</span>
+                    }
                     <span class="turn-indicator @(_preview.IsMyTurn ? "my-turn" : string.Empty)">
-                        @(_state.Phase == TurnPhase.GameOver
-                            ? $"Winner: {GetPlayerName(_state.WinnerPlayerId)}"
-                            : _preview.IsMyTurn
-                                ? "Your Turn"
-                                : $"Waiting for {_state.CurrentPlayer.DisplayName}")
+                        @if (_tableView.Phase == TurnPhase.GameOver)
+                        {
+                            @(_tableView.IsDraw ? "Match Draw!" : $"Victor: {GetCommanderName(_tableView.WinnerPlayerId)}")
+                        }
+                        else if (_preview.IsMyTurn)
+                        {
+                            @:Your Command
+                        }
+                        else
+                        {
+                            @($"Awaiting {_tableView.CurrentCommander.DisplayName}")
+                        }
                     </span>
                 }
             </div>
@@ -29,408 +52,653 @@
             <div class="table-topbar-actions">
                 @if (IsPracticeMode)
                 {
-                    <button type="button" class="btn btn-secondary" @onclick="StartNewPracticeGame">New Practice Game</button>
+                    <label class="inline-toggle" title="Require calling exact suit on Space Piracy raids">
+                        <input type="checkbox" @bind="_practiceHardcore" @bind:after="StartNewPracticeGame" />
+                        <span>Hardcore</span>
+                    </label>
+                    <button type="button" class="btn btn-sm btn-secondary" @onclick="StartNewPracticeGame">New Match</button>
                 }
-                <button type="button" class="btn btn-ghost" @onclick="LeaveTableAsync">Leave Table</button>
+                <button type="button" class="btn btn-sm btn-ghost" @onclick="LeaveTableAsync">Exit Bridge</button>
             </div>
         </header>
 
+        @if (_tableView is not null)
+        {
+            <!-- Prominent Active Turn Banner -->
+            <div class="active-turn-banner @GetTurnBannerClass()" role="status" aria-live="polite">
+                <div class="turn-banner-main">
+                    <span class="turn-pulse-dot" aria-hidden="true"></span>
+                    @if (_tableView.Phase == TurnPhase.GameOver)
+                    {
+                        <strong>@(_tableView.IsDraw ? "MISSION DRAW — Deep Space Deck Depleted" : $"MISSION COMPLETE — {GetCommanderName(_tableView.WinnerPlayerId)} Wins!")</strong>
+                    }
+                    else if (_isAnimating && !string.IsNullOrWhiteSpace(_animationStatusText))
+                    {
+                        <strong>@_animationStatusText</strong>
+                    }
+                    else if (_preview.IsMyTurn)
+                    {
+                        <strong>YOUR TURN (@LocalCommander?.DisplayName) — Lock in Harvest or Space Piracy</strong>
+                    }
+                    else
+                    {
+                        <strong>@(_tableView.CurrentCommander.DisplayName)'s Turn — Awaiting Maneuver</strong>
+                    }
+                </div>
+                <span class="turn-banner-step">Turn @_tableView.TurnNumber</span>
+            </div>
+        }
+
         @if (!string.IsNullOrWhiteSpace(_feedbackMessage))
         {
-            <div class="table-feedback @(_feedbackIsError ? "feedback-error" : "feedback-info")">
+            <div class="table-feedback @(_feedbackIsError ? "feedback-error" : "feedback-info") @_lastOutcomeClass">
                 @_feedbackMessage
             </div>
         }
 
-        @if (_state is null)
+        @if (_tableView is null)
         {
-            <div class="empty-state-card">
-                <h3>Waiting for match state...</h3>
-                <p>Connecting to room <code>@RoomId</code>.</p>
-            </div>
+            @if (_currentRoom is not null)
+            {
+                <div class="empty-state-card">
+                    <h3>@_currentRoom.RoomName — Staging Lobby</h3>
+                    <p>
+                        Edition: <strong>@_currentRoom.RuleOptions.Edition</strong>
+                        @if (!string.IsNullOrWhiteSpace(_currentRoom.InviteCode))
+                        {
+                            <span> • Invite Code: <code>@_currentRoom.InviteCode</code></span>
+                        }
+                    </p>
+                    <div class="staging-roster">
+                        @foreach (var p in _currentRoom.Participants)
+                        {
+                            <div class="staging-player">
+                                <span>@p.DisplayName @(p.IsHost ? "(Host)" : string.Empty)</span>
+                                <span class="phase-pill">@(p.IsReady ? "Ready" : "Waiting")</span>
+                            </div>
+                        }
+                    </div>
+                    <div class="button-row" style="margin-top: 1rem;">
+                        <button type="button" class="btn btn-secondary" @onclick="ToggleReadyAsync">
+                            @(_isReady ? "Cancel Ready" : "Ready Up")
+                        </button>
+                        @if (IsHost)
+                        {
+                            <button type="button"
+                                    class="btn btn-primary"
+                                    disabled="@(_currentRoom.Participants.Count(p => !p.IsSpectator) < 2)"
+                                    @onclick="StartOnlineMatchAsync">
+                                Launch Mission
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="empty-state-card">
+                    <h3>Synchronizing Telemetry...</h3>
+                    <p>Connecting to sector room <code>@RoomId</code>.</p>
+                </div>
+            }
         }
         else
         {
-            <!-- Opponent Seats -->
-            <section class="opponents-row" aria-label="Opponents">
-                @foreach (var opponent in _state.Players.Where(p => p.PlayerId != _localPlayerId))
+            <!-- Rival Commanders -->
+            <section class="rivals-grid" aria-label="Rival commanders">
+                @foreach (var rival in _tableView.Commanders.Where(c => !string.Equals(c.PlayerId, _localPlayerId, StringComparison.Ordinal)))
                 {
-                    var isCurrent = _state.CurrentPlayer.PlayerId == opponent.PlayerId;
-                    <div class="opponent-seat @(isCurrent ? "seat-active" : string.Empty)">
+                    var isCurrent = string.Equals(_tableView.CurrentCommander.PlayerId, rival.PlayerId, StringComparison.Ordinal)
+                        && _tableView.Phase == TurnPhase.AwaitingManeuver;
+                    _preview.RivalRaids.TryGetValue(rival.PlayerId, out var raidPreview);
+                    var canRaid = _preview.IsMyTurn && !_isAnimating && _tableView.Phase == TurnPhase.AwaitingManeuver;
+                    var flashClass = GetSeatFlashClass(rival.PlayerId);
+                    var isAnimTarget = string.Equals(_animTargetPlayerId, rival.PlayerId, StringComparison.Ordinal);
+                    var isAnimDestination = string.Equals(_animDestinationPlayerId, rival.PlayerId, StringComparison.Ordinal);
+
+                    <article class="rival-seat @(isCurrent ? "seat-active" : string.Empty) @(raidPreview?.IsFrontrunnerDanger == true ? "seat-danger" : string.Empty) @(isAnimTarget ? "seat-anim-target" : string.Empty) @(isAnimDestination ? "seat-anim-dest" : string.Empty) @flashClass">
                         <div class="seat-header">
-                            <span class="seat-name">
-                                @opponent.DisplayName
-                                @if (opponent.IsBot)
+                            <div class="seat-identity">
+                                <span class="seat-name">@rival.DisplayName</span>
+                                @if (isCurrent)
                                 {
-                                    <span class="bot-badge">BOT</span>
+                                    <span class="active-turn-badge">ACTIVE TURN</span>
                                 }
-                            </span>
-                            <span class="seat-score">@opponent.Score pts • @opponent.Hand.Count cards</span>
+                                @if (rival.IsBot)
+                                {
+                                    <span class="bot-badge">AI</span>
+                                }
+                                @if (raidPreview?.IsFrontrunnerDanger == true)
+                                {
+                                    <span class="danger-badge" title="Within 2 cards of winning — missed raid gifts salvage">DANGER</span>
+                                }
+                            </div>
+
+                            <button type="button"
+                                    class="btn btn-sm btn-warning raid-btn"
+                                    disabled="@(!canRaid)"
+                                    title="Flip top card into @rival.DisplayName's Sector Bay — steals matching suit stack on hit"
+                                    @onclick="() => HandleRaidClickedAsync(rival)">
+                                <svg viewBox="0 0 100 100" class="btn-icon-svg" aria-hidden="true">
+                                    <use href="@StellarSuitMetadata.TractorBeamIconHref" />
+                                </svg>
+                                <span>Raid Bay</span>
+                                @if (ShowProbabilities && raidPreview is not null)
+                                {
+                                    <span class="prob-pill @GetProbClass(raidPreview.HitProbability)">
+                                        @LocalMovePreviewService.FormatProbabilityPercent(raidPreview.HitProbability)
+                                        @if (raidPreview.MaxStealHaul > 0)
+                                        {
+                                            @($" • ≤+{raidPreview.MaxStealHaul}")
+                                        }
+                                    </span>
+                                }
+                            </button>
                         </div>
 
-                        <div class="seat-stacks">
-                            @if (opponent.TableStacks.Count == 0)
-                            {
-                                <span class="muted-hint">No stacks laid down</span>
-                            }
-                            else
-                            {
-                                @foreach (var stack in opponent.TableStacks)
-                                {
-                                    var isBorrowable = PreviewService.IsStackBorrowable(_preview, stack.StackId);
-                                    <StackPileView Stack="stack"
-                                                   IsBorrowable="isBorrowable"
-                                                   IsSelected="_selectedOpponentStackId == stack.StackId"
-                                                   OnStackClick="HandleOpponentStackClicked" />
-                                }
-                            }
-                        </div>
-                    </div>
+                        @if (isAnimTarget && _animStage == "resolve" && _animatedCard is not null)
+                        {
+                            <div class="incoming-card-banner @_animResolveClass" @key="@($"inc-{_revealSequence}")">
+                                <div class="incoming-card-mini">
+                                    <TelemetryCardFront Card="_animatedCard" IsCompact="true" />
+                                </div>
+                                <div class="incoming-card-copy">
+                                    <span class="incoming-step-tag">@_animStepTag</span>
+                                    <strong>@_animResolveText</strong>
+                                </div>
+                            </div>
+                        }
+
+                        <WarpVaultView VaultCount="rival.WarpVaultCount"
+                                       WinningVaultTarget="_tableView.WinningVaultTarget"
+                                       Compact="true"
+                                       Label="Warp Vault" />
+
+                        <SectorBayView Stacks="rival.SectorBay"
+                                       ActiveSensorPing="_tableView.TopCardSensorPing"
+                                       Compact="true"
+                                       IsInteractive="false" />
+                    </article>
                 }
             </section>
 
-            <!-- Center Felt: Draw & Discard Piles -->
-            <section class="center-piles" aria-label="Draw and discard piles">
-                <div class="pile-slot">
-                    <span class="pile-label">Draw Pile (@_state.DrawPile.Count)</span>
-                    <CardView IsFaceDown="true"
-                              IsHighlighted="_preview.CanDrawFromDeck"
-                              IsInteractive="_preview.CanDrawFromDeck"
-                              OnCardClick="_ => DrawAsync(DrawSource.DrawPile)" />
-                    <button type="button"
-                            class="btn btn-sm btn-primary"
-                            disabled="@(!_preview.CanDrawFromDeck)"
-                            @onclick="() => DrawAsync(DrawSource.DrawPile)">
-                        Draw Deck
-                    </button>
-                </div>
-
-                <div class="pile-slot">
-                    <span class="pile-label">Discard Pile (@_state.DiscardPile.Count)</span>
-                    @if (_state.TopDiscard is not null)
-                    {
-                        <CardView Card="_state.TopDiscard"
-                                  IsHighlighted="_preview.CanDrawFromDiscard"
-                                  IsInteractive="_preview.CanDrawFromDiscard"
-                                  OnCardClick="_ => DrawAsync(DrawSource.DiscardPile)" />
-                    }
-                    else
-                    {
-                        <div class="empty-pile-placeholder">Empty</div>
-                    }
-                    <button type="button"
-                            class="btn btn-sm btn-secondary"
-                            disabled="@(!_preview.CanDrawFromDiscard)"
-                            @onclick="() => DrawAsync(DrawSource.DiscardPile)">
-                        Take Discard
-                    </button>
-                </div>
-            </section>
-
-            <!-- Local Player Matched Stacks -->
-            @if (LocalPlayer is not null)
-            {
-                <section class="own-stacks-section" aria-label="Your stacks">
-                    <div class="section-heading">
-                        <h2>Your Stacks (@LocalPlayer.Score / @_state.Rules.WinningScore pts)</h2>
+            <!-- Center Command Console: Deep Space Deck + Last Revealed Card + Harvest Action -->
+            <section class="command-console" aria-label="Deep Space Deck and Maneuvers">
+                <div class="deck-cluster">
+                    <div class="deck-slot">
+                        <span class="pile-label">Deep Space Deck (@_tableView.DeepSpaceDeckCount)</span>
+                        <SensorPingCardBack Ping="_tableView.TopCardSensorPing"
+                                            DeckCount="_tableView.DeepSpaceDeckCount"
+                                            IsInteractive="@(_preview.IsMyTurn && !_isAnimating)"
+                                            OnClick="ExecuteHarvestAsync" />
                     </div>
 
-                    <div class="seat-stacks">
-                        @if (LocalPlayer.TableStacks.Count == 0)
+                    <div class="deck-slot">
+                        <span class="pile-label">@(_animStage == "flip" ? "Flipping From Deck..." : "Last Scanner Reveal")</span>
+                        @{
+                            var displayRevealCard = _animatedCard ?? _tableView.LastRevealedCard;
+                        }
+                        @if (displayRevealCard is not null)
                         {
-                            <span class="muted-hint">Select 2+ matching cards in hand to lay down your first stack.</span>
+                            <div class="card-flip-stage @(_animStage == "flip" ? "card-stage-flying" : string.Empty)" @key="@($"{displayRevealCard.CardId}-{_revealSequence}")">
+                                <div class="card-flip-inner">
+                                    <TelemetryCardFront Card="displayRevealCard" />
+                                </div>
+                            </div>
                         }
                         else
                         {
-                            @foreach (var stack in LocalPlayer.TableStacks)
+                            <div class="empty-reveal-placeholder">
+                                <span>Awaiting Scan</span>
+                            </div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(_animTrajectoryLabel))
+                        {
+                            <div class="trajectory-pill @_animResolveClass" @key="@($"traj-{_revealSequence}-{_animStage}")">@_animTrajectoryLabel</div>
+                        }
+                        else if (!string.IsNullOrWhiteSpace(_lastOutcomeBadge))
+                        {
+                            <div class="outcome-callout @_lastOutcomeClass" @key="_revealSequence">@_lastOutcomeBadge</div>
+                        }
+                    </div>
+                </div>
+
+                <div class="harvest-console">
+                    <button type="button"
+                            class="btn btn-primary harvest-btn"
+                            disabled="@(!_preview.IsMyTurn || _isAnimating)"
+                            @onclick="ExecuteHarvestAsync">
+                        <span>Harvest Top Telemetry</span>
+                        @if (ShowProbabilities && _preview.IsMyTurn)
+                        {
+                            <span class="prob-pill @GetProbClass(_preview.Harvest.HitProbability)">
+                                @LocalMovePreviewService.FormatProbabilityPercent(_preview.Harvest.HitProbability)
+                                (@_preview.Harvest.MatchingSuitCount/3)
+                            </span>
+                        }
+                    </button>
+
+                    @if (ShowProbabilities && _preview.IsMyTurn)
+                    {
+                        <div class="tactical-readout">
+                            @if (_preview.Harvest.MatchingSuitCount > 0)
                             {
-                                var isExtendable = PreviewService.IsStackExtendable(_preview, stack.StackId);
-                                <StackPileView Stack="stack"
-                                               IsExtendable="isExtendable"
-                                               IsSelected="_selectedOwnStackId == stack.StackId"
-                                               OnStackClick="HandleOwnStackClicked" />
+                                var haulText = _preview.Harvest.MinVaultHaul == _preview.Harvest.MaxVaultHaul
+                                    ? $"+{_preview.Harvest.MaxVaultHaul} vault"
+                                    : $"+{_preview.Harvest.MinVaultHaul}–{_preview.Harvest.MaxVaultHaul} vault";
+                                <span>Harvest Hit: <strong>@haulText</strong></span>
                             }
-                        }
-                    </div>
-                </section>
+                            else
+                            {
+                                <span>No bay match — Harvest adds 1 new suit to your Sector Bay.</span>
+                            }
+                        </div>
+                    }
+                </div>
+            </section>
 
-                <!-- Local Player Hand & Action Bar -->
-                <section class="hand-section" aria-label="Your hand">
-                    <div class="action-bar">
-                        <button type="button"
-                                class="btn btn-primary"
-                                disabled="@(!CanCreateStackFromSelection)"
-                                @onclick="CreateStackAsync">
-                            Stack Selected (@_selectedHandCardIds.Count)
-                        </button>
-
-                        <button type="button"
-                                class="btn btn-secondary"
-                                disabled="@(!CanExtendSelectedStack)"
-                                @onclick="ExtendSelectedStackAsync">
-                            Extend Own Stack
-                        </button>
-
-                        <button type="button"
-                                class="btn btn-warning"
-                                disabled="@(!CanBorrowSelectedStack)"
-                                @onclick="BorrowFromSelectedOpponentStackAsync">
-                            Borrow Top Card
-                        </button>
-
-                        <button type="button"
-                                class="btn btn-danger"
-                                disabled="@(!CanDiscardSelectedCard)"
-                                @onclick="DiscardSelectedCardAsync">
-                            Discard &amp; End Turn
-                        </button>
-
-                        @if (_selectedHandCardIds.Count > 0 || _selectedOpponentStackId is not null || _selectedOwnStackId is not null)
-                        {
-                            <button type="button" class="btn btn-ghost" @onclick="ClearSelection">Clear Selection</button>
-                        }
+            <!-- Active Local Commander Bay & Vault -->
+            @if (LocalCommander is not null)
+            {
+                var isMyActiveTurn = _preview.IsMyTurn && _tableView.Phase == TurnPhase.AwaitingManeuver;
+                var isLocalAnimTarget = string.Equals(_animTargetPlayerId, _localPlayerId, StringComparison.Ordinal);
+                var isLocalAnimDest = string.Equals(_animDestinationPlayerId, _localPlayerId, StringComparison.Ordinal);
+                <section class="local-commander-panel @(isMyActiveTurn ? "seat-active-local" : string.Empty) @(isLocalAnimTarget ? "seat-anim-target" : string.Empty) @(isLocalAnimDest ? "seat-anim-dest" : string.Empty) @GetSeatFlashClass(_localPlayerId)" aria-label="Your Sector Bay and Warp Vault">
+                    <div class="local-commander-header">
+                        <div>
+                            <div class="seat-identity">
+                                <h2>@LocalCommander.DisplayName — Sector Bay</h2>
+                                @if (isMyActiveTurn)
+                                {
+                                    <span class="active-turn-badge active-turn-badge-local">YOUR TURN</span>
+                                }
+                            </div>
+                            <span class="muted-hint">@LocalCommander.SectorBayCardCount card(s) exposed across @LocalCommander.SectorBay.Count suit(s)</span>
+                        </div>
+                        <WarpVaultView VaultCount="LocalCommander.WarpVaultCount"
+                                       WinningVaultTarget="_tableView.WinningVaultTarget"
+                                       Label="Your Warp Vault" />
                     </div>
 
-                    <div class="player-hand">
-                        @foreach (var card in LocalPlayer.Hand.OrderBy(c => c.Rank).ThenBy(c => c.Suit))
-                        {
-                            var isSelected = _selectedHandCardIds.Contains(card.CardId);
-                            var isHighlighted = PreviewService.IsCardHighlighted(_preview, card.CardId);
-                            <CardView Card="card"
-                                      IsSelected="isSelected"
-                                      IsHighlighted="isHighlighted"
-                                      IsInteractive="_preview.IsMyTurn && _state.Phase == TurnPhase.ActionPhase"
-                                      OnCardClick="ToggleHandCardSelection" />
-                        }
-                    </div>
+                    @if (isLocalAnimTarget && _animStage == "resolve" && _animatedCard is not null)
+                    {
+                        <div class="incoming-card-banner @_animResolveClass" @key="@($"inc-local-{_revealSequence}")">
+                            <div class="incoming-card-mini">
+                                <TelemetryCardFront Card="_animatedCard" IsCompact="true" />
+                            </div>
+                            <div class="incoming-card-copy">
+                                <span class="incoming-step-tag">@_animStepTag</span>
+                                <strong>@_animResolveText</strong>
+                            </div>
+                        </div>
+                    }
+
+                    <SectorBayView Stacks="LocalCommander.SectorBay"
+                                   ActiveSensorPing="_tableView.TopCardSensorPing" />
                 </section>
             }
         }
     </div>
 
-    <!-- Room Chat Sidebar -->
-    <aside class="chat-sidebar" aria-label="Room chat">
-        <div class="chat-header">
-            <h3>Table Chat</h3>
-        </div>
-
-        <div class="chat-messages">
-            @if (_chatMessages.Count == 0)
-            {
-                <p class="muted-hint">No messages yet. Say hello!</p>
-            }
-            else
-            {
-                @foreach (var msg in _chatMessages)
+    <!-- Right Sidebar: Flight Event Log + Room Chat -->
+    <aside class="bridge-sidebar" aria-label="Flight log and chat">
+        <div class="flight-log-panel">
+            <div class="sidebar-header">
+                <h3>Flight Telemetry Log</h3>
+            </div>
+            <div class="flight-log-list">
+                @if (_flightLog.Count == 0)
                 {
-                    <div class="chat-bubble">
-                        <div class="chat-meta">
-                            <strong>@msg.SenderDisplayName</strong>
-                            <span>@msg.SentAtUtc.ToLocalTime().ToString("HH:mm")</span>
-                        </div>
-                        <p>@msg.Content</p>
-                    </div>
+                    <p class="muted-hint">Awaiting first maneuver...</p>
                 }
-            }
+                else
+                {
+                    @foreach (var entry in _flightLog)
+                    {
+                        <div class="flight-log-entry">@entry</div>
+                    }
+                }
+            </div>
         </div>
 
-        <div class="chat-input-row">
-            <input type="text"
-                   class="text-input"
-                   placeholder="Send a message..."
-                   @bind="_chatDraft"
-                   @onkeydown="HandleChatKeyDownAsync" />
-            <button type="button"
-                    class="btn btn-primary"
-                    disabled="@string.IsNullOrWhiteSpace(_chatDraft)"
-                    @onclick="SendChatAsync">
-                Send
-            </button>
+        <div class="chat-panel">
+            <div class="sidebar-header">
+                <h3>Comms Channel</h3>
+            </div>
+
+            <div class="chat-messages">
+                @if (_chatMessages.Count == 0)
+                {
+                    <p class="muted-hint">No transmissions yet.</p>
+                }
+                else
+                {
+                    @foreach (var msg in _chatMessages)
+                    {
+                        <div class="chat-bubble">
+                            <div class="chat-meta">
+                                <strong>@msg.SenderDisplayName</strong>
+                                <span>@msg.SentAtUtc.ToLocalTime().ToString("HH:mm")</span>
+                            </div>
+                            <p>@msg.Content</p>
+                        </div>
+                    }
+                }
+            </div>
+
+            <div class="chat-input-row">
+                <input type="text"
+                       class="text-input"
+                       placeholder="Transmit message..."
+                       @bind="_chatDraft"
+                       @onkeydown="HandleChatKeyDownAsync" />
+                <button type="button"
+                        class="btn btn-primary"
+                        disabled="@string.IsNullOrWhiteSpace(_chatDraft)"
+                        @onclick="SendChatAsync">
+                    Send
+                </button>
+            </div>
         </div>
     </aside>
 </div>
 
+<!-- Hardcore Telemetry 3-Suit Picker Modal -->
+@if (_pendingHardcoreRaidTarget is not null && _tableView?.TopCardSensorPing is not null)
+{
+    <div class="modal-backdrop" @onclick="CancelHardcoreRaidModal">
+        <div class="modal-card hardcore-modal" @onclick:stopPropagation="true">
+            <h2>Hardcore Space Piracy — Call Exact Suit</h2>
+            <p class="muted-hint">
+                Target: <strong>@_pendingHardcoreRaidTarget.DisplayName</strong>.
+                Select one of the 3 active Sensor Ping suits to tractor-beam:
+            </p>
+
+            <div class="hardcore-suit-choices">
+                @foreach (var suit in _tableView.TopCardSensorPing.Suits)
+                {
+                    var info = StellarSuitMetadata.Get(suit);
+                    var targetStack = _pendingHardcoreRaidTarget.GetStack(suit);
+                    var hasStack = targetStack is not null && targetStack.Count > 0;
+
+                    <button type="button"
+                            class="suit-pick-btn @(hasStack ? "suit-pick-match" : string.Empty)"
+                            style="--suit-primary: @info.PrimaryHex; --suit-accent: @info.AccentHex;"
+                            @onclick="() => ConfirmHardcoreRaidAsync(suit)">
+                        <svg viewBox="0 0 100 100" class="suit-pick-icon" aria-hidden="true">
+                            <use href="@info.AtlasHref" />
+                        </svg>
+                        <span class="suit-pick-name">@info.DisplayName (@info.ShortCode)</span>
+                        <span class="suit-pick-meta">
+                            @(hasStack ? $"Steal +{targetStack!.Count + 1} cards (33%)" : "No stack in rival bay")
+                        </span>
+                    </button>
+                }
+            </div>
+
+            <div class="modal-actions">
+                <button type="button" class="btn btn-ghost" @onclick="CancelHardcoreRaidModal">Cancel</button>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     [Parameter] public string RoomId { get; set; } = "practice";
+    [SupplyParameterFromQuery(Name = "mode")] public string? PracticeModeParam { get; set; }
 
     private bool IsPracticeMode => string.Equals(RoomId, "practice", StringComparison.OrdinalIgnoreCase);
+    private string NormalizedPracticeMode =>
+        string.Equals(PracticeModeParam, "cosmic", StringComparison.OrdinalIgnoreCase) ? "cosmic" : "duel";
 
-    private TableState? _state;
-    private MovePreviewSnapshot _preview = MovePreviewSnapshot.Empty();
-    private string _localPlayerId = "local-player";
+    private string PracticeTitle => NormalizedPracticeMode == "cosmic"
+        ? "Offline 4P Cosmic Skirmish"
+        : "Offline 1v1 Duel";
 
-    private readonly HashSet<string> _selectedHandCardIds = new(StringComparer.Ordinal);
-    private string? _selectedOwnStackId;
-    private string? _selectedOpponentStackId;
-    private string? _selectedOpponentPlayerId;
+    private TableState? _practiceAuthoritativeState;
+    private RoomDetailDto? _currentRoom;
+    private ClientTableView? _tableView;
+    private TacticalSensorPreview _preview = TacticalSensorPreview.Empty();
+    private string _localPlayerId = "local-commander";
+    private bool _isReady;
+    private string? _activePracticeMode;
+    private bool _practiceHardcore;
 
+    private bool IsHost => _currentRoom?.Participants.Any(p =>
+        string.Equals(p.PlayerId, _localPlayerId, StringComparison.Ordinal) && p.IsHost) == true;
+
+    private CommanderPublicView? _pendingHardcoreRaidTarget;
+    private readonly List<string> _flightLog = [];
     private readonly List<ChatMessageDto> _chatMessages = [];
     private string _chatDraft = string.Empty;
+    private readonly CancellationTokenSource _disposeCts = new();
+    private bool _isAnimating;
+    private string? _animationStatusText;
+    private string? _animStage; // "flip" | "resolve" | null
+    private TelemetryCard? _animatedCard;
+    private string? _animTargetPlayerId;
+    private string? _animDestinationPlayerId;
+    private string? _animTrajectoryLabel;
+    private string? _animStepTag;
+    private string? _animResolveText;
+    private string _animResolveClass = string.Empty;
+    private int _revealSequence;
+    private string? _lastOutcomeBadge;
+    private string _lastOutcomeClass = string.Empty;
+    private readonly Dictionary<string, string> _seatFlashes = new(StringComparer.Ordinal);
     private string? _feedbackMessage;
     private bool _feedbackIsError;
 
-    private PlayerSeat? LocalPlayer => _state?.Players.FirstOrDefault(p => p.PlayerId == _localPlayerId);
+    private bool ShowProbabilities => SettingsService.Current.ShowProbabilityHelper;
 
-    private bool CanCreateStackFromSelection =>
-        _state is not null
-        && _preview.IsMyTurn
-        && _state.Phase == TurnPhase.ActionPhase
-        && _selectedHandCardIds.Count >= _state.Rules.MinStackSize
-        && Engine.ValidateAction(_state, new CreateStackAction(_localPlayerId, _selectedHandCardIds.ToList())).IsValid;
-
-    private bool CanExtendSelectedStack =>
-        _state is not null
-        && _preview.IsMyTurn
-        && _state.Phase == TurnPhase.ActionPhase
-        && !string.IsNullOrWhiteSpace(_selectedOwnStackId)
-        && _selectedHandCardIds.Count > 0
-        && Engine.ValidateAction(_state, new AddToStackAction(_localPlayerId, _selectedOwnStackId, _selectedHandCardIds.ToList())).IsValid;
-
-    private bool CanBorrowSelectedStack =>
-        _state is not null
-        && _preview.IsMyTurn
-        && _state.Phase == TurnPhase.ActionPhase
-        && !string.IsNullOrWhiteSpace(_selectedOpponentStackId)
-        && PreviewService.IsStackBorrowable(_preview, _selectedOpponentStackId);
-
-    private bool CanDiscardSelectedCard =>
-        _state is not null
-        && _preview.IsMyTurn
-        && _state.Phase == TurnPhase.ActionPhase
-        && _selectedHandCardIds.Count == 1;
+    private CommanderPublicView? LocalCommander =>
+        _tableView?.Commanders.FirstOrDefault(c => string.Equals(c.PlayerId, _localPlayerId, StringComparison.Ordinal));
 
     protected override async Task OnInitializedAsync()
     {
         await SettingsService.LoadAsync();
 
         HubClient.TableStateUpdated += OnTableStateUpdated;
+        HubClient.RoomStateUpdated += OnRoomStateUpdated;
         HubClient.ChatMessageReceived += OnChatMessageReceived;
         HubClient.RoomForceClosed += OnRoomForceClosed;
 
         if (IsPracticeMode)
         {
+            _activePracticeMode = NormalizedPracticeMode;
+            StartNewPracticeGame();
+        }
+        else
+        {
+            _localPlayerId = HubClient.CurrentUserId ?? "local-commander";
+            if (HubClient.CurrentRoom is not null && string.Equals(HubClient.CurrentRoom.RoomId, RoomId, StringComparison.Ordinal))
+            {
+                _currentRoom = HubClient.CurrentRoom;
+                _tableView = _currentRoom.CurrentTableView;
+                _isReady = _currentRoom.Participants.FirstOrDefault(p =>
+                    string.Equals(p.PlayerId, _localPlayerId, StringComparison.Ordinal))?.IsReady ?? false;
+                if (_tableView is not null)
+                {
+                    RecomputePreview();
+                }
+            }
+        }
+    }
+
+    private async Task ToggleReadyAsync()
+    {
+        if (string.IsNullOrWhiteSpace(RoomId)) return;
+        try
+        {
+            _isReady = !_isReady;
+            await HubClient.SetReadyAsync(RoomId, _isReady);
+        }
+        catch (Exception ex)
+        {
+            _feedbackIsError = true;
+            _feedbackMessage = $"Unable to update ready state: {ex.Message}";
+        }
+    }
+
+    private async Task StartOnlineMatchAsync()
+    {
+        if (string.IsNullOrWhiteSpace(RoomId)) return;
+        try
+        {
+            await HubClient.StartMatchAsync(RoomId);
+        }
+        catch (Exception ex)
+        {
+            _feedbackIsError = true;
+            _feedbackMessage = $"Unable to launch mission: {ex.Message}";
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (IsPracticeMode && !string.Equals(_activePracticeMode, NormalizedPracticeMode, StringComparison.Ordinal))
+        {
+            _activePracticeMode = NormalizedPracticeMode;
             StartNewPracticeGame();
         }
     }
 
     private void StartNewPracticeGame()
     {
-        _localPlayerId = "local-player";
+        _localPlayerId = "local-commander";
         var playerName = SettingsService.Current.PlayerDisplayName;
 
-        _state = Engine.CreateNewGame(
-            gameId: $"practice-{Guid.NewGuid().ToString("N")[..6]}",
-            players:
-            [
+        IReadOnlyList<(string PlayerId, string DisplayName, bool IsBot)> roster = NormalizedPracticeMode == "cosmic"
+            ? [
                 (_localPlayerId, playerName, false),
-                ("bot-greedy", "GreedyBot", true)
-            ]);
+                ("bot-vega", "Vega-AI", true),
+                ("bot-nova", "Nova-AI", true),
+                ("bot-orion", "Orion-AI", true)
+              ]
+            : [
+                (_localPlayerId, playerName, false),
+                ("bot-mantis", "Mantis-01", true)
+              ];
 
-        ClearSelection();
+        var options = new CosmicRuleOptions(
+            Edition: DeckEdition.Standard105,
+            MaxPlayers: roster.Count,
+            HardcoreTelemetry: _practiceHardcore);
+
+        _practiceAuthoritativeState = Engine.CreateNewGame(
+            gameId: $"practice-{NormalizedPracticeMode}-{Guid.NewGuid().ToString("N")[..6]}",
+            players: roster,
+            options: options);
+
+        _tableView = TableViewProjector.Project(_practiceAuthoritativeState);
+        _pendingHardcoreRaidTarget = null;
+        _flightLog.Clear();
+        AppendFlightLog($"Launched {PracticeTitle} (Vault Target: {_tableView.WinningVaultTarget}).");
         RecomputePreview();
+
         _feedbackIsError = false;
-        _feedbackMessage = "Practice match started. Draw a card from the deck or discard pile to begin your turn.";
+        _feedbackMessage = "Sensor Ping locked. Choose Harvest or Space Piracy on a rival sector.";
     }
 
     private void RecomputePreview()
     {
-        _preview = PreviewService.ComputePreview(_state, _localPlayerId);
+        _preview = PreviewService.ComputePreview(_tableView, _localPlayerId);
     }
 
-    private void ToggleHandCardSelection(Card card)
+    private Task ExecuteHarvestAsync() =>
+        SubmitGameActionAsync(new HarvestAction(_localPlayerId));
+
+    private Task HandleRaidClickedAsync(CommanderPublicView rival)
     {
-        if (!_selectedHandCardIds.Add(card.CardId))
-        {
-            _selectedHandCardIds.Remove(card.CardId);
-        }
-    }
-
-    private void HandleOwnStackClicked(MatchedStack stack)
-    {
-        _selectedOwnStackId = _selectedOwnStackId == stack.StackId ? null : stack.StackId;
-    }
-
-    private void HandleOpponentStackClicked(MatchedStack stack)
-    {
-        if (_selectedOpponentStackId == stack.StackId)
-        {
-            _selectedOpponentStackId = null;
-            _selectedOpponentPlayerId = null;
-        }
-        else
-        {
-            _selectedOpponentStackId = stack.StackId;
-            _selectedOpponentPlayerId = stack.OwnerPlayerId;
-        }
-    }
-
-    private void ClearSelection()
-    {
-        _selectedHandCardIds.Clear();
-        _selectedOwnStackId = null;
-        _selectedOpponentStackId = null;
-        _selectedOpponentPlayerId = null;
-    }
-
-    private Task DrawAsync(DrawSource source) =>
-        SubmitGameActionAsync(new DrawCardAction(_localPlayerId, source));
-
-    private Task CreateStackAsync() =>
-        SubmitGameActionAsync(new CreateStackAction(_localPlayerId, _selectedHandCardIds.ToList()));
-
-    private Task ExtendSelectedStackAsync() =>
-        string.IsNullOrWhiteSpace(_selectedOwnStackId)
-            ? Task.CompletedTask
-            : SubmitGameActionAsync(new AddToStackAction(_localPlayerId, _selectedOwnStackId, _selectedHandCardIds.ToList()));
-
-    private Task BorrowFromSelectedOpponentStackAsync()
-    {
-        if (string.IsNullOrWhiteSpace(_selectedOpponentStackId) || string.IsNullOrWhiteSpace(_selectedOpponentPlayerId))
+        if (_tableView is null || !_preview.IsMyTurn)
         {
             return Task.CompletedTask;
         }
 
-        var legalBorrows = PreviewService.GetBorrowsForStack(_preview, _selectedOpponentStackId);
-        var chosen = legalBorrows.FirstOrDefault(b =>
-                (!string.IsNullOrWhiteSpace(_selectedOwnStackId) && b.DestinationStackId == _selectedOwnStackId)
-                || (!string.IsNullOrWhiteSpace(b.HandCardId) && _selectedHandCardIds.Contains(b.HandCardId)))
-            ?? legalBorrows.FirstOrDefault();
+        if (_tableView.Rules.HardcoreTelemetry)
+        {
+            _pendingHardcoreRaidTarget = rival;
+            return Task.CompletedTask;
+        }
 
-        return chosen is null ? Task.CompletedTask : SubmitGameActionAsync(chosen);
+        return SubmitGameActionAsync(new SpacePiracyAction(_localPlayerId, rival.PlayerId));
     }
 
-    private Task DiscardSelectedCardAsync()
+    private void CancelHardcoreRaidModal()
     {
-        var cardId = _selectedHandCardIds.FirstOrDefault();
-        return string.IsNullOrWhiteSpace(cardId)
-            ? Task.CompletedTask
-            : SubmitGameActionAsync(new DiscardCardAction(_localPlayerId, cardId));
+        _pendingHardcoreRaidTarget = null;
+    }
+
+    private async Task ConfirmHardcoreRaidAsync(StellarSuit calledSuit)
+    {
+        var target = _pendingHardcoreRaidTarget;
+        _pendingHardcoreRaidTarget = null;
+        if (target is null)
+        {
+            return;
+        }
+
+        await SubmitGameActionAsync(new SpacePiracyAction(_localPlayerId, target.PlayerId, calledSuit));
     }
 
     private async Task SubmitGameActionAsync(GameAction action)
     {
-        if (_state is null)
+        if (_tableView is null)
         {
             return;
         }
 
         if (IsPracticeMode)
         {
-            var result = Engine.ApplyAction(_state, action);
-            if (!result.Success)
+            if (_practiceAuthoritativeState is null)
             {
-                _feedbackIsError = true;
-                _feedbackMessage = result.Validation.ErrorMessage ?? "Illegal move.";
                 return;
             }
 
-            _state = result.State;
-            ClearSelection();
-            RecomputePreview();
-            _feedbackIsError = false;
-            _feedbackMessage = FormatEvents(result.Events);
+            _isAnimating = true;
+            _animationStatusText = action is HarvestAction
+                ? $"{LocalCommander?.DisplayName ?? "You"} scanning Deep Space Deck for Harvest..."
+                : $"{LocalCommander?.DisplayName ?? "You"} launching Space Piracy raid...";
+            StateHasChanged();
+
+            try
+            {
+                await Task.Delay(350, _disposeCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            var result = Engine.ApplyAction(_practiceAuthoritativeState, action);
+            if (!result.Success)
+            {
+                _isAnimating = false;
+                _animationStatusText = null;
+                _feedbackIsError = true;
+                _feedbackMessage = result.Validation.ErrorMessage ?? "Illegal maneuver.";
+                return;
+            }
+
+            _practiceAuthoritativeState = result.State;
+            var nextView = TableViewProjector.Project(_practiceAuthoritativeState);
+
+            await PlayManeuverAnimationAsync(nextView, result.Events);
+
+            if (result.Events.OfType<ExtraTurnGrantedEvent>().Any(e => e.PlayerId == _localPlayerId))
+            {
+                await NotificationService.ShowAsync(new NotificationPayload(
+                    NotificationType.ExtraTurnGranted,
+                    "Chain Piracy Extra Turn!",
+                    "Your raid succeeded — take another maneuver immediately.",
+                    RoomId,
+                    DateTimeOffset.UtcNow));
+            }
 
             await RunPracticeBotTurnsAsync();
+            _isAnimating = false;
+            _animationStatusText = null;
+            StateHasChanged();
         }
         else
         {
@@ -440,60 +708,286 @@
                 if (!result.Success)
                 {
                     _feedbackIsError = true;
-                    _feedbackMessage = result.ErrorMessage ?? "Action rejected by server.";
+                    _feedbackMessage = result.ErrorMessage ?? "Maneuver rejected by server.";
                     return;
                 }
-
-                if (result.UpdatedState is not null)
-                {
-                    _state = result.UpdatedState;
-                    ClearSelection();
-                    RecomputePreview();
-                    _feedbackIsError = false;
-                    _feedbackMessage = FormatEvents(result.Events);
-                }
+                // Board update & 3-stage animation will run cleanly when TableStateUpdatedAsync arrives from SignalR
             }
             catch (Exception ex)
             {
                 _feedbackIsError = true;
-                _feedbackMessage = $"Failed to submit action: {ex.Message}";
+                _feedbackMessage = $"Failed to transmit maneuver: {ex.Message}";
             }
         }
     }
 
     private async Task RunPracticeBotTurnsAsync()
     {
-        while (_state is not null
-            && _state.Phase != TurnPhase.GameOver
-            && _state.CurrentPlayer.IsBot)
+        while (!_disposeCts.IsCancellationRequested
+            && _practiceAuthoritativeState is not null
+            && _tableView is not null
+            && _tableView.Phase == TurnPhase.AwaitingManeuver
+            && _tableView.CurrentCommander.IsBot)
         {
-            var botId = _state.CurrentPlayer.PlayerId;
-            var botAction = BotPlayer.ChooseNextAction(_state, botId);
+            var bot = _tableView.CurrentCommander;
+            var botId = bot.PlayerId;
+
+            _animationStatusText = $"{bot.DisplayName} is analyzing the 3-ring Sensor Ping...";
+            StateHasChanged();
+
+            try
+            {
+                await Task.Delay(950, _disposeCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            var botAction = BotPlayer.ChooseNextAction(_tableView, botId);
             if (botAction is null)
             {
                 break;
             }
 
-            var botResult = Engine.ApplyAction(_state, botAction);
+            _animationStatusText = botAction switch
+            {
+                HarvestAction => $"{bot.DisplayName} locks in HARVEST!",
+                SpacePiracyAction raid => $"{bot.DisplayName} launches SPACE PIRACY against {GetCommanderName(raid.TargetPlayerId)}!",
+                _ => $"{bot.DisplayName} executes maneuver..."
+            };
+            StateHasChanged();
+
+            try
+            {
+                await Task.Delay(650, _disposeCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            var botResult = Engine.ApplyAction(_practiceAuthoritativeState, botAction);
             if (!botResult.Success)
             {
                 break;
             }
 
-            _state = botResult.State;
+            _practiceAuthoritativeState = botResult.State;
+            var nextBotView = TableViewProjector.Project(_practiceAuthoritativeState);
 
-            if (botResult.Events.OfType<CardBorrowedEvent>().Any(e => e.VictimPlayerId == _localPlayerId))
+            await PlayManeuverAnimationAsync(nextBotView, botResult.Events);
+
+            foreach (var pirated in botResult.Events.OfType<CardsPiratedEvent>().Where(e => e.VictimPlayerId == _localPlayerId))
             {
+                var raiderName = GetCommanderName(pirated.RaiderPlayerId);
+                var suitName = StellarSuitMetadata.Get(pirated.Suit).DisplayName;
                 await NotificationService.ShowAsync(new NotificationPayload(
-                    NotificationType.StackBorrowed,
-                    "Stack Borrowed!",
-                    "GreedyBot borrowed a card from one of your unlocked stacks.",
+                    NotificationType.SectorPirated,
+                    "Sector Pirated!",
+                    $"{raiderName} tractor-beamed {pirated.StolenCardCount} {suitName} card(s) from your Sector Bay.",
                     RoomId,
                     DateTimeOffset.UtcNow));
+            }
+
+            try
+            {
+                await Task.Delay(650, _disposeCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
         }
 
         RecomputePreview();
+    }
+
+    private async Task PlayManeuverAnimationAsync(ClientTableView nextView, IReadOnlyList<GameEvent> events)
+    {
+        var revealed = events.OfType<CardRevealedEvent>().FirstOrDefault();
+        if (revealed is null)
+        {
+            _tableView = nextView;
+            RecomputePreview();
+            _feedbackIsError = false;
+            _feedbackMessage = FormatEvents(events);
+            ApplyEventVisualFeedback(events);
+            AppendEventsToLog(events);
+            StateHasChanged();
+            return;
+        }
+
+        var card = revealed.RevealedCard;
+        var suitName = StellarSuitMetadata.Get(card.FrontSuit).DisplayName;
+        var actorName = GetCommanderName(revealed.ActingPlayerId);
+        var targetName = GetCommanderName(revealed.TargetSectorPlayerId);
+        var isPiracy = !string.Equals(revealed.ActingPlayerId, revealed.TargetSectorPlayerId, StringComparison.Ordinal);
+
+        // Stage 1: Flip card from Deep Space Deck toward target's Sector Bay
+        _isAnimating = true;
+        _revealSequence++;
+        _animatedCard = card;
+        _animStage = "flip";
+        _animTargetPlayerId = revealed.TargetSectorPlayerId;
+        _animDestinationPlayerId = null;
+        _animResolveClass = isPiracy ? "outcome-piracy" : "outcome-vault";
+        _animTrajectoryLabel = $"DECK ──▶ {suitName.ToUpperInvariant()} ──▶ {targetName.ToUpperInvariant()}'S BAY";
+        _animationStatusText = isPiracy
+            ? $"1/2: {actorName} flips {suitName} into {targetName}'s Sector Bay..."
+            : $"1/2: {actorName} flips {suitName} into their Sector Bay...";
+        StateHasChanged();
+
+        try
+        {
+            await Task.Delay(950, _disposeCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        // Stage 2: Land on target's Sector Bay and show whether it stays or moves!
+        _animStage = "resolve";
+        var pirated = events.OfType<CardsPiratedEvent>().FirstOrDefault();
+        var vaulted = events.OfType<CardsVaultedEvent>().FirstOrDefault();
+        var raidFailed = events.OfType<RaidFailedEvent>().FirstOrDefault();
+
+        if (pirated is not null)
+        {
+            _animDestinationPlayerId = pirated.RaiderPlayerId;
+            _animStepTag = "MATCH — TRACTOR BEAM ENGAGED";
+            _animResolveText = $"Stealing {pirated.StolenCardCount} {suitName} card(s) → {actorName}'s Sector Bay!";
+            _animResolveClass = "resolve-piracy-hit";
+            _animTrajectoryLabel = $"{targetName.ToUpperInvariant()}'S BAY ──▶ {actorName.ToUpperInvariant()}'S BAY (+{pirated.StolenCardCount})";
+            _animationStatusText = $"2/2: MATCH! Moving {pirated.StolenCardCount} {suitName} card(s) from {targetName} → {actorName}'s Sector Bay!";
+        }
+        else if (vaulted is not null)
+        {
+            _animDestinationPlayerId = vaulted.PlayerId;
+            _animStepTag = "MATCH — WARP VAULT TRANSFER";
+            _animResolveText = $"Vaulting {vaulted.VaultedCardCount} {suitName} card(s) → {actorName}'s Warp Vault!";
+            _animResolveClass = "resolve-vault-hit";
+            _animTrajectoryLabel = $"{actorName.ToUpperInvariant()}'S BAY ──▶ WARP VAULT (+{vaulted.VaultedCardCount})";
+            _animationStatusText = $"2/2: MATCH! Vaulting {vaulted.VaultedCardCount} {suitName} card(s) into {actorName}'s Warp Vault!";
+        }
+        else if (raidFailed is not null)
+        {
+            _animDestinationPlayerId = raidFailed.TargetPlayerId;
+            _animStepTag = "NO MATCH — RAID MISSED";
+            _animResolveText = $"{suitName} stays in {targetName}'s Sector Bay as salvage.";
+            _animResolveClass = "resolve-miss";
+            _animTrajectoryLabel = $"MISSED — {suitName.ToUpperInvariant()} STAYS IN {targetName.ToUpperInvariant()}'S BAY";
+            _animationStatusText = $"2/2: NO MATCH! {suitName} remains in {targetName}'s Sector Bay.";
+        }
+        else
+        {
+            _animDestinationPlayerId = revealed.TargetSectorPlayerId;
+            _animStepTag = "NO MATCH — NEW BAY CARD";
+            _animResolveText = $"{suitName} added to {actorName}'s Sector Bay.";
+            _animResolveClass = "resolve-miss";
+            _animTrajectoryLabel = $"{suitName.ToUpperInvariant()} ADDED TO {actorName.ToUpperInvariant()}'S BAY";
+            _animationStatusText = $"2/2: NO MATCH — {suitName} stays in {actorName}'s Sector Bay.";
+        }
+
+        StateHasChanged();
+
+        try
+        {
+            await Task.Delay(1200, _disposeCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        // Stage 3: Commit updated board state + flash affected seats
+        _tableView = nextView;
+        _animStage = null;
+        _animatedCard = null;
+        _animTargetPlayerId = null;
+        _animDestinationPlayerId = null;
+        _animTrajectoryLabel = null;
+        _animStepTag = null;
+        _animResolveText = null;
+        RecomputePreview();
+
+        _feedbackIsError = false;
+        _feedbackMessage = FormatEvents(events);
+        ApplyEventVisualFeedback(events);
+        AppendEventsToLog(events);
+        StateHasChanged();
+    }
+
+    private void ApplyEventVisualFeedback(IReadOnlyList<GameEvent> events)
+    {
+        _revealSequence++;
+        _seatFlashes.Clear();
+        _lastOutcomeBadge = null;
+        _lastOutcomeClass = string.Empty;
+
+        foreach (var ev in events)
+        {
+            switch (ev)
+            {
+                case CardsVaultedEvent vaulted:
+                    _seatFlashes[vaulted.PlayerId] = "seat-flash-vault";
+                    _lastOutcomeBadge = $"VAULTED +{vaulted.VaultedCardCount} {StellarSuitMetadata.Get(vaulted.Suit).ShortCode}";
+                    _lastOutcomeClass = "outcome-vault";
+                    break;
+                case CardsPiratedEvent pirated:
+                    _seatFlashes[pirated.RaiderPlayerId] = "seat-flash-vault";
+                    _seatFlashes[pirated.VictimPlayerId] = "seat-flash-pirated";
+                    _lastOutcomeBadge = $"PIRATED +{pirated.StolenCardCount} {StellarSuitMetadata.Get(pirated.Suit).ShortCode}";
+                    _lastOutcomeClass = "outcome-piracy";
+                    break;
+                case HarvestMissedEvent missed:
+                    _seatFlashes[missed.PlayerId] = "seat-flash-salvage";
+                    _lastOutcomeBadge = $"NEW BAY CARD ({StellarSuitMetadata.Get(missed.AddedCard.FrontSuit).ShortCode})";
+                    _lastOutcomeClass = "outcome-miss";
+                    break;
+                case RaidFailedEvent failed:
+                    _seatFlashes[failed.TargetPlayerId] = "seat-flash-salvage";
+                    _lastOutcomeBadge = $"RAID MISSED — SALVAGE GIFTED";
+                    _lastOutcomeClass = "outcome-miss";
+                    break;
+                case ExtraTurnGrantedEvent:
+                    _lastOutcomeBadge = $"{_lastOutcomeBadge} • EXTRA TURN!";
+                    _lastOutcomeClass = "outcome-extra";
+                    break;
+            }
+        }
+
+        var seq = _revealSequence;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(1600, _disposeCts.Token);
+                if (seq == _revealSequence)
+                {
+                    await InvokeAsync(() =>
+                    {
+                        _seatFlashes.Clear();
+                        StateHasChanged();
+                    });
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    private string GetSeatFlashClass(string playerId) =>
+        _seatFlashes.TryGetValue(playerId, out var cls) ? cls : string.Empty;
+
+    private string GetTurnBannerClass()
+    {
+        if (_tableView is null) return string.Empty;
+        if (_tableView.Phase == TurnPhase.GameOver) return "turn-banner-gameover";
+        if (_isAnimating) return "turn-banner-animating";
+        return _preview.IsMyTurn ? "turn-banner-mine" : "turn-banner-rival";
     }
 
     private async Task SendChatAsync()
@@ -525,7 +1019,7 @@
         catch (Exception ex)
         {
             _feedbackIsError = true;
-            _feedbackMessage = $"Chat send failed: {ex.Message}";
+            _feedbackMessage = $"Comms transmission failed: {ex.Message}";
         }
     }
 
@@ -547,44 +1041,118 @@
             }
             catch
             {
-                // Ignore disconnect errors when navigating away
+                // Ignore disconnect errors when leaving bridge
             }
         }
 
         Navigation.NavigateTo("/");
     }
 
-    private string GetPlayerName(string? playerId) =>
-        _state?.Players.FirstOrDefault(p => p.PlayerId == playerId)?.DisplayName ?? "Unknown";
+    private string GetCommanderName(string? playerId) =>
+        _tableView?.Commanders.FirstOrDefault(c => string.Equals(c.PlayerId, playerId, StringComparison.Ordinal))?.DisplayName ?? "Unknown";
 
-    private static string FormatEvents(IReadOnlyList<GameEvent> events)
+    private void AppendFlightLog(string entry)
     {
-        if (events.Count == 0)
+        _flightLog.Insert(0, entry);
+        if (_flightLog.Count > 16)
         {
-            return string.Empty;
+            _flightLog.RemoveAt(_flightLog.Count - 1);
         }
-
-        return events[^1] switch
-        {
-            GameWonEvent won => $"Match complete! Winning score: {won.WinningScore} pts.",
-            StackLockedEvent locked => $"Stack of {locked.Rank}s locked for +4 bonus points!",
-            CardBorrowedEvent borrowed => $"Borrowed {borrowed.BorrowedCard.DisplayLabel}!",
-            StackCreatedEvent created => $"Created stack of {created.Stack.MatchedRank}s.",
-            StackExtendedEvent extended => $"Extended stack with {extended.AddedCards.Count} card(s).",
-            CardDrawnEvent => "Card drawn. Stack, borrow, or discard to end your turn.",
-            TurnAdvancedEvent advanced => $"Turn {advanced.TurnNumber} started.",
-            _ => "Move applied."
-        };
     }
 
-    private void OnTableStateUpdated(TableState state, ActionResultDto lastAction)
+    private void AppendEventsToLog(IReadOnlyList<GameEvent> events)
     {
-        _state = state;
-        ClearSelection();
-        RecomputePreview();
-        _feedbackIsError = !lastAction.Success;
-        _feedbackMessage = lastAction.Success ? FormatEvents(lastAction.Events) : lastAction.ErrorMessage;
-        _ = InvokeAsync(StateHasChanged);
+        foreach (var ev in events)
+        {
+            var text = FormatSingleEvent(ev);
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                AppendFlightLog(text);
+            }
+        }
+    }
+
+    private string FormatEvents(IReadOnlyList<GameEvent> events)
+    {
+        for (var i = events.Count - 1; i >= 0; i--)
+        {
+            var formatted = FormatSingleEvent(events[i]);
+            if (!string.IsNullOrWhiteSpace(formatted))
+            {
+                return formatted;
+            }
+        }
+
+        return "Maneuver complete.";
+    }
+
+    private string FormatSingleEvent(GameEvent ev) => ev switch
+    {
+        GameWonEvent won => won.IsDraw
+            ? "Deep Space Deck depleted — match ended in a draw."
+            : $"{GetCommanderName(won.WinnerPlayerId)} reached {won.WinningVaultCount} vaulted cards and won!",
+        CardsVaultedEvent vaulted =>
+            $"{GetCommanderName(vaulted.PlayerId)} vaulted {vaulted.VaultedCardCount} {StellarSuitMetadata.Get(vaulted.Suit).DisplayName} card(s) ({vaulted.NewTotalVaultCount} total).",
+        HarvestMissedEvent missed =>
+            $"{GetCommanderName(missed.PlayerId)} harvested {StellarSuitMetadata.Get(missed.AddedCard.FrontSuit).DisplayName} into Sector Bay.",
+        CardsPiratedEvent pirated =>
+            $"{GetCommanderName(pirated.RaiderPlayerId)} pirated {pirated.StolenCardCount} {StellarSuitMetadata.Get(pirated.Suit).DisplayName} card(s) from {GetCommanderName(pirated.VictimPlayerId)}!",
+        RaidFailedEvent failed =>
+            $"{GetCommanderName(failed.RaiderPlayerId)}'s raid on {GetCommanderName(failed.TargetPlayerId)} missed — gifted {StellarSuitMetadata.Get(failed.SalvageCard.FrontSuit).DisplayName} salvage.",
+        ExtraTurnGrantedEvent extra =>
+            $"{GetCommanderName(extra.PlayerId)} earned an extra turn ({extra.Reason})!",
+        DeckDepletedEvent depleted =>
+            depleted.IsDraw ? "Deck depleted — Draw!" : $"Deck depleted — {GetCommanderName(depleted.WinnerPlayerId)} wins on Warp Vault count!",
+        _ => string.Empty
+    };
+
+    private static string GetProbClass(double probability) => probability switch
+    {
+        >= 0.99 => "prob-high",
+        >= 0.60 => "prob-good",
+        >= 0.30 => "prob-mid",
+        _ => "prob-zero"
+    };
+
+    private void OnRoomStateUpdated(RoomDetailDto room)
+    {
+        if (string.Equals(room.RoomId, RoomId, StringComparison.Ordinal))
+        {
+            _currentRoom = room;
+            _isReady = room.Participants.FirstOrDefault(p =>
+                string.Equals(p.PlayerId, _localPlayerId, StringComparison.Ordinal))?.IsReady ?? _isReady;
+
+            if (room.CurrentTableView is not null)
+            {
+                _tableView = room.CurrentTableView;
+                RecomputePreview();
+            }
+
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OnTableStateUpdated(ClientTableView tableView, ActionResultDto lastAction)
+    {
+        _pendingHardcoreRaidTarget = null;
+        if (lastAction.Success && lastAction.Events.Count > 0)
+        {
+            _ = InvokeAsync(async () =>
+            {
+                await PlayManeuverAnimationAsync(tableView, lastAction.Events);
+                _isAnimating = false;
+                _animationStatusText = null;
+                StateHasChanged();
+            });
+        }
+        else
+        {
+            _tableView = tableView;
+            RecomputePreview();
+            _feedbackIsError = !lastAction.Success;
+            _feedbackMessage = lastAction.ErrorMessage;
+            _ = InvokeAsync(StateHasChanged);
+        }
     }
 
     private void OnChatMessageReceived(ChatMessageDto message)
@@ -601,14 +1169,17 @@
         if (string.Equals(roomId, RoomId, StringComparison.Ordinal))
         {
             _feedbackIsError = true;
-            _feedbackMessage = $"Room closed by server: {reason}";
+            _feedbackMessage = $"Sector room closed by server: {reason}";
             _ = InvokeAsync(StateHasChanged);
         }
     }
 
     public void Dispose()
     {
+        _disposeCts.Cancel();
+        _disposeCts.Dispose();
         HubClient.TableStateUpdated -= OnTableStateUpdated;
+        HubClient.RoomStateUpdated -= OnRoomStateUpdated;
         HubClient.ChatMessageReceived -= OnChatMessageReceived;
         HubClient.RoomForceClosed -= OnRoomForceClosed;
     }

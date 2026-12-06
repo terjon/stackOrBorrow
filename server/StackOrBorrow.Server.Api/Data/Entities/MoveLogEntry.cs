@@ -1,3 +1,10 @@
+/*
+ * File: MoveLogEntry.cs
+ * Purpose: EF Core entity storing an individual turn action and resulting domain events for a persisted match.
+ * Structure:
+ *   - Turn metadata (MatchId, TurnNumber, PlayerId, ActionType, OccurredAtUtc)
+ *   - JSON payload columns for the action and emitted events, plus MatchRecord navigation property
+ */
 namespace StackOrBorrow.Server.Api.Data.Entities;
 
 public class MoveLogEntry

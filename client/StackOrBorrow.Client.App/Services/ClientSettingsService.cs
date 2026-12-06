@@ -1,3 +1,11 @@
+/*
+ * File: ClientSettingsService.cs
+ * Purpose: Manages thread-safe loading, sanitization, JSON persistence, and change notifications for local ClientSettings stored in AppData.
+ * Structure:
+ *   - ClientSettingsService class holding Current settings state, SemaphoreSlim I/O lock, and SettingsChanged event
+ *   - LoadAsync and SaveAsync JSON file persistence methods
+ *   - Sanitize helper normalizing server URL, display name, audio volume bounds, and theme selection
+ */
 using System.Text.Json;
 
 namespace StackOrBorrow.Client.App.Services;

@@ -1,3 +1,10 @@
+/*
+ * File: AdminApiClient.cs
+ * Purpose: Typed HTTP client wrapper used by the Admin UI to authenticate and call Stack Or Borrow Server API endpoints.
+ * Structure:
+ *   - Bearer token management (SetAccessToken, LoginAsync)
+ *   - Admin API queries and mutations for metrics, rooms, force-close, player search, moderation, broadcasts, and observability logs
+ */
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using StackOrBorrow.Contracts.Admin;
@@ -122,5 +129,41 @@ public sealed class AdminApiClient
             GameJsonSerializer.DefaultOptions,
             cancellationToken);
         return response.IsSuccessStatusCode;
+    }
+
+    public async Task<IReadOnlyList<ObservabilityLogDto>> GetObservabilityLogsAsync(
+        string? level = null,
+        string? roomId = null,
+        string? playerId = null,
+        string? correlationId = null,
+        int take = 100,
+        CancellationToken cancellationToken = default)
+    {
+        var queryParams = new List<string> { $"take={Math.Clamp(take, 1, 500)}" };
+        if (!string.IsNullOrWhiteSpace(level))
+        {
+            queryParams.Add($"level={Uri.EscapeDataString(level.Trim())}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(roomId))
+        {
+            queryParams.Add($"roomId={Uri.EscapeDataString(roomId.Trim())}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(playerId))
+        {
+            queryParams.Add($"playerId={Uri.EscapeDataString(playerId.Trim())}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(correlationId))
+        {
+            queryParams.Add($"correlationId={Uri.EscapeDataString(correlationId.Trim())}");
+        }
+
+        var url = $"api/admin/logs?{string.Join("&", queryParams)}";
+        return await _http.GetFromJsonAsync<IReadOnlyList<ObservabilityLogDto>>(
+            url,
+            GameJsonSerializer.DefaultOptions,
+            cancellationToken) ?? [];
     }
 }

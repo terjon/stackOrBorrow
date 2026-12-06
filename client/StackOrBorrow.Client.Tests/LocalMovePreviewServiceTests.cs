@@ -1,5 +1,11 @@
+/*
+ * File: LocalMovePreviewServiceTests.cs
+ * Purpose: Unit tests verifying Sensor Ping hit probabilities, Harvest/Piracy haul ranges, frontrunner danger detection, and Hardcore Telemetry odds in LocalMovePreviewService.
+ * Structure:
+ *   - LocalMovePreviewServiceTests xUnit test class with MakeStack and BuildView test fixture builders
+ *   - Test cases for 0/3 through 3/3 Sensor Ping matches, frontrunner danger threshold, Hardcore probability capping, and inactive/game-over empty previews
+ */
 using StackOrBorrow.Client.App.Services;
-using StackOrBorrow.Core.Engine;
 using StackOrBorrow.Core.Models;
 using Xunit;
 
@@ -7,149 +13,222 @@ namespace StackOrBorrow.Client.Tests;
 
 public sealed class LocalMovePreviewServiceTests
 {
-    private readonly StackOrBorrowEngine _engine = new();
-    private readonly LocalMovePreviewService _previewService;
+    private readonly LocalMovePreviewService _previewService = new();
 
-    public LocalMovePreviewServiceTests()
+    private static SectorStack MakeStack(StellarSuit suit, int count)
     {
-        _previewService = new LocalMovePreviewService(_engine);
+        var ping = new SensorPing(suit, StellarSuit.RedGiant, StellarSuit.Quasar);
+        var cards = Enumerable.Range(1, count)
+            .Select(i => new TelemetryCard($"{suit}-{i}", suit, ping))
+            .ToList();
+        return new SectorStack(suit, cards);
+    }
+
+    private static ClientTableView BuildView(
+        SensorPing? ping,
+        IReadOnlyList<SectorStack> myStacks,
+        IReadOnlyList<SectorStack> rivalStacks,
+        int myVault = 0,
+        int rivalVault = 0,
+        int currentCommanderIndex = 0,
+        TurnPhase phase = TurnPhase.AwaitingManeuver,
+        int winningVaultTarget = 10,
+        bool hardcoreTelemetry = false,
+        int deckCount = 40)
+    {
+        var commanders = new List<CommanderPublicView>
+        {
+            new("p1", "Commander Alpha", myStacks, myVault, IsConnected: true, IsBot: false),
+            new("p2", "Mantis-01", rivalStacks, rivalVault, IsConnected: true, IsBot: true)
+        };
+
+        return new ClientTableView(
+            GameId: "test-game",
+            Commanders: commanders,
+            CurrentCommanderIndex: currentCommanderIndex,
+            Phase: phase,
+            TopCardSensorPing: ping,
+            DeepSpaceDeckCount: deckCount,
+            TurnNumber: 5,
+            Rules: new CosmicRuleOptions(HardcoreTelemetry: hardcoreTelemetry),
+            WinningVaultTarget: winningVaultTarget,
+            DuelChainPiracyActive: winningVaultTarget == 15);
     }
 
     [Fact]
-    public void ComputePreview_DuringDrawPhase_EnablesDrawDeckAndDiscardOnly()
+    public void ComputePreview_ZeroOfThreeMatches_ReturnsZeroPercentAndZeroHaul()
     {
-        var state = _engine.CreateNewGame(
-            gameId: "preview-draw",
-            players: [("p1", "Alice", false), ("p2", "Bob", false)],
-            shuffleSeed: 42);
+        var ping = new SensorPing(StellarSuit.RedGiant, StellarSuit.SolarFlare, StellarSuit.MainSequenceStar);
+        var view = BuildView(
+            ping,
+            myStacks: [MakeStack(StellarSuit.Quasar, 2)],
+            rivalStacks: [MakeStack(StellarSuit.Pulsar, 3)]);
 
-        var preview = _previewService.ComputePreview(state, "p1");
+        var preview = _previewService.ComputePreview(view, "p1");
 
         Assert.True(preview.IsMyTurn);
-        Assert.Equal(TurnPhase.DrawPhase, preview.Phase);
-        Assert.True(preview.CanDrawFromDeck);
-        Assert.True(preview.CanDrawFromDiscard);
-        Assert.Empty(preview.LegalNewStacks);
-        Assert.Empty(preview.LegalBorrows);
-        Assert.Empty(preview.HighlightedHandCardIds);
+        Assert.Equal(0, preview.Harvest.MatchingSuitCount);
+        Assert.Equal(0.0, preview.Harvest.HitProbability, precision: 6);
+        Assert.Equal(0, preview.Harvest.MinVaultHaul);
+        Assert.Equal(0, preview.Harvest.MaxVaultHaul);
+        Assert.Empty(preview.Harvest.MatchingSuits);
+
+        var raid = preview.RivalRaids["p2"];
+        Assert.Equal(0, raid.MatchingSuitCount);
+        Assert.Equal(0.0, raid.HitProbability, precision: 6);
+        Assert.Equal(0, raid.MaxStealHaul);
+        Assert.False(raid.IsFrontrunnerDanger);
     }
 
     [Fact]
-    public void ComputePreview_ForNonActivePlayer_ReturnsEmptyPreview()
+    public void ComputePreview_OneOfThreeMatches_ReturnsOneThirdProbabilityAndExactHaul()
     {
-        var state = _engine.CreateNewGame(
-            gameId: "preview-wait",
-            players: [("p1", "Alice", false), ("p2", "Bob", false)],
-            shuffleSeed: 7);
+        var ping = new SensorPing(StellarSuit.RedGiant, StellarSuit.SolarFlare, StellarSuit.MainSequenceStar);
+        var view = BuildView(
+            ping,
+            myStacks: [MakeStack(StellarSuit.RedGiant, 2)],
+            rivalStacks: [MakeStack(StellarSuit.SolarFlare, 4)]);
 
-        var preview = _previewService.ComputePreview(state, "p2");
+        var preview = _previewService.ComputePreview(view, "p1");
 
-        Assert.False(preview.IsMyTurn);
-        Assert.False(preview.CanDrawFromDeck);
-        Assert.Empty(preview.HighlightedHandCardIds);
-        Assert.Empty(preview.BorrowableOpponentStackIds);
+        Assert.Equal(1, preview.Harvest.MatchingSuitCount);
+        Assert.Equal(1.0 / 3.0, preview.Harvest.HitProbability, precision: 6);
+        Assert.Equal(3, preview.Harvest.MinVaultHaul);
+        Assert.Equal(3, preview.Harvest.MaxVaultHaul);
+        Assert.Contains(StellarSuit.RedGiant, preview.Harvest.MatchingSuits);
+
+        var raid = preview.RivalRaids["p2"];
+        Assert.Equal(1, raid.MatchingSuitCount);
+        Assert.Equal(1.0 / 3.0, raid.HitProbability, precision: 6);
+        Assert.Equal(5, raid.MaxStealHaul);
+        Assert.Contains(StellarSuit.SolarFlare, raid.MatchingSuits);
     }
 
     [Fact]
-    public void ComputePreview_HighlightsMatchingHandCardsForNewStacksAndExtensions()
+    public void ComputePreview_TwoOfThreeMatches_ReturnsTwoThirdsProbabilityAndMinMaxHaul()
     {
-        var p1Hand = new List<Card>
-        {
-            new("c-7h", CardSuit.Hearts, CardRank.Seven),
-            new("c-7s", CardSuit.Spades, CardRank.Seven),
-            new("c-9d", CardSuit.Diamonds, CardRank.Nine),
-            new("c-2c", CardSuit.Clubs, CardRank.Two)
-        };
-
-        var p1OwnStack = new MatchedStack(
-            StackId: "own-9s",
-            OwnerPlayerId: "p1",
-            MatchedRank: CardRank.Nine,
-            Cards:
+        var ping = new SensorPing(StellarSuit.RedGiant, StellarSuit.EmeraldNebula, StellarSuit.Quasar);
+        var view = BuildView(
+            ping,
+            myStacks:
             [
-                new Card("c-9h", CardSuit.Hearts, CardRank.Nine),
-                new Card("c-9s", CardSuit.Spades, CardRank.Nine)
+                MakeStack(StellarSuit.RedGiant, 1),
+                MakeStack(StellarSuit.Quasar, 4)
             ],
-            IsLocked: false);
-
-        var state = new TableState(
-            GameId: "preview-stack",
-            Players:
+            rivalStacks:
             [
-                new PlayerSeat("p1", "Alice", p1Hand, [p1OwnStack], Score: 4),
-                new PlayerSeat("p2", "Bob", [new Card("c-kc", CardSuit.Clubs, CardRank.King)], Array.Empty<MatchedStack>(), Score: 0)
-            ],
-            CurrentPlayerIndex: 0,
-            Phase: TurnPhase.ActionPhase,
-            DrawPile: [new Card("c-ac", CardSuit.Clubs, CardRank.Ace)],
-            DiscardPile: [new Card("c-3h", CardSuit.Hearts, CardRank.Three)],
-            TurnNumber: 3,
-            Rules: new GameRuleOptions());
+                MakeStack(StellarSuit.EmeraldNebula, 2),
+                MakeStack(StellarSuit.Quasar, 3)
+            ]);
 
-        var preview = _previewService.ComputePreview(state, "p1");
+        var preview = _previewService.ComputePreview(view, "p1");
 
-        Assert.Single(preview.LegalNewStacks);
-        Assert.Single(preview.LegalStackExtensions);
-        Assert.True(_previewService.IsCardHighlighted(preview, "c-7h"));
-        Assert.True(_previewService.IsCardHighlighted(preview, "c-7s"));
-        Assert.True(_previewService.IsCardHighlighted(preview, "c-9d"));
-        Assert.False(_previewService.IsCardHighlighted(preview, "c-2c"));
-        Assert.True(_previewService.IsStackExtendable(preview, "own-9s"));
+        Assert.Equal(2, preview.Harvest.MatchingSuitCount);
+        Assert.Equal(2.0 / 3.0, preview.Harvest.HitProbability, precision: 6);
+        Assert.Equal(2, preview.Harvest.MinVaultHaul);
+        Assert.Equal(5, preview.Harvest.MaxVaultHaul);
+
+        var raid = preview.RivalRaids["p2"];
+        Assert.Equal(2, raid.MatchingSuitCount);
+        Assert.Equal(2.0 / 3.0, raid.HitProbability, precision: 6);
+        Assert.Equal(4, raid.MaxStealHaul);
     }
 
     [Fact]
-    public void ComputePreview_HighlightsUnlockedOpponentBorrowableStack_AndIgnoresLockedStack()
+    public void ComputePreview_ThreeOfThreeMatches_ReturnsHundredPercentProbability()
     {
-        var p1Hand = new List<Card>
-        {
-            new("c-qh", CardSuit.Hearts, CardRank.Queen),
-            new("c-4c", CardSuit.Clubs, CardRank.Four)
-        };
-
-        var unlockedOppStack = new MatchedStack(
-            StackId: "opp-queens",
-            OwnerPlayerId: "p2",
-            MatchedRank: CardRank.Queen,
-            Cards:
+        var ping = new SensorPing(StellarSuit.BlueSupergiant, StellarSuit.Quasar, StellarSuit.Pulsar);
+        var view = BuildView(
+            ping,
+            myStacks:
             [
-                new Card("c-qd", CardSuit.Diamonds, CardRank.Queen),
-                new Card("c-qs", CardSuit.Spades, CardRank.Queen)
+                MakeStack(StellarSuit.BlueSupergiant, 1),
+                MakeStack(StellarSuit.Quasar, 2),
+                MakeStack(StellarSuit.Pulsar, 5)
             ],
-            IsLocked: false);
-
-        var lockedOppStack = new MatchedStack(
-            StackId: "opp-fours",
-            OwnerPlayerId: "p2",
-            MatchedRank: CardRank.Four,
-            Cards:
+            rivalStacks:
             [
-                new Card("c-4h", CardSuit.Hearts, CardRank.Four),
-                new Card("c-4d", CardSuit.Diamonds, CardRank.Four),
-                new Card("c-4s", CardSuit.Spades, CardRank.Four),
-                new Card("c-4x", CardSuit.Clubs, CardRank.Four)
-            ],
-            IsLocked: true);
+                MakeStack(StellarSuit.BlueSupergiant, 2),
+                MakeStack(StellarSuit.Quasar, 1),
+                MakeStack(StellarSuit.Pulsar, 3)
+            ]);
 
-        var state = new TableState(
-            GameId: "preview-borrow",
-            Players:
+        var preview = _previewService.ComputePreview(view, "p1");
+
+        Assert.Equal(3, preview.Harvest.MatchingSuitCount);
+        Assert.Equal(1.0, preview.Harvest.HitProbability, precision: 6);
+        Assert.Equal(2, preview.Harvest.MinVaultHaul);
+        Assert.Equal(6, preview.Harvest.MaxVaultHaul);
+
+        var raid = preview.RivalRaids["p2"];
+        Assert.Equal(3, raid.MatchingSuitCount);
+        Assert.Equal(1.0, raid.HitProbability, precision: 6);
+        Assert.Equal(4, raid.MaxStealHaul);
+    }
+
+    [Fact]
+    public void ComputePreview_DetectsFrontrunnerDangerWhenRivalWithinTwoOfWinning()
+    {
+        var ping = new SensorPing(StellarSuit.RedGiant, StellarSuit.SolarFlare, StellarSuit.Quasar);
+        var view = BuildView(
+            ping,
+            myStacks: [],
+            rivalStacks: [MakeStack(StellarSuit.RedGiant, 2)],
+            rivalVault: 8,
+            winningVaultTarget: 10);
+
+        var preview = _previewService.ComputePreview(view, "p1");
+
+        Assert.True(preview.RivalRaids["p2"].IsFrontrunnerDanger);
+    }
+
+    [Fact]
+    public void ComputePreview_HardcoreTelemetry_CapsRaidHitProbabilityAtOneThirdPerCalledSuit()
+    {
+        var ping = new SensorPing(StellarSuit.RedGiant, StellarSuit.SolarFlare, StellarSuit.Quasar);
+        var view = BuildView(
+            ping,
+            myStacks: [],
+            rivalStacks:
             [
-                new PlayerSeat("p1", "Alice", p1Hand, Array.Empty<MatchedStack>(), Score: 0),
-                new PlayerSeat("p2", "Bob", [new Card("c-jc", CardSuit.Clubs, CardRank.Jack)], [unlockedOppStack, lockedOppStack], Score: 16)
+                MakeStack(StellarSuit.RedGiant, 2),
+                MakeStack(StellarSuit.SolarFlare, 3)
             ],
-            CurrentPlayerIndex: 0,
-            Phase: TurnPhase.ActionPhase,
-            DrawPile: [new Card("c-5h", CardSuit.Hearts, CardRank.Five)],
-            DiscardPile: [new Card("c-6h", CardSuit.Hearts, CardRank.Six)],
-            TurnNumber: 4,
-            Rules: new GameRuleOptions());
+            hardcoreTelemetry: true);
 
-        var preview = _previewService.ComputePreview(state, "p1");
+        var preview = _previewService.ComputePreview(view, "p1");
+        var raid = preview.RivalRaids["p2"];
 
-        Assert.True(_previewService.IsStackBorrowable(preview, "opp-queens"));
-        Assert.False(_previewService.IsStackBorrowable(preview, "opp-fours"));
-        Assert.True(_previewService.IsCardHighlighted(preview, "c-qh"));
-        Assert.False(_previewService.IsCardHighlighted(preview, "c-4c"));
-        Assert.Single(_previewService.GetBorrowsForStack(preview, "opp-queens"));
+        Assert.Equal(2, raid.MatchingSuitCount);
+        Assert.Equal(1.0 / 3.0, raid.HitProbability, precision: 6);
+        Assert.Equal(4, raid.MaxStealHaul);
+    }
+
+    [Fact]
+    public void ComputePreview_InactiveTurnOrGameOver_ReturnsEmptyPreview()
+    {
+        var ping = new SensorPing(StellarSuit.RedGiant, StellarSuit.SolarFlare, StellarSuit.Quasar);
+        var notMyTurnView = BuildView(
+            ping,
+            myStacks: [MakeStack(StellarSuit.RedGiant, 2)],
+            rivalStacks: [MakeStack(StellarSuit.SolarFlare, 2)],
+            currentCommanderIndex: 1);
+
+        var waitingPreview = _previewService.ComputePreview(notMyTurnView, "p1");
+        Assert.False(waitingPreview.IsMyTurn);
+        Assert.Equal(0, waitingPreview.Harvest.MatchingSuitCount);
+        Assert.Empty(waitingPreview.RivalRaids);
+
+        var gameOverView = BuildView(
+            ping,
+            myStacks: [MakeStack(StellarSuit.RedGiant, 2)],
+            rivalStacks: [MakeStack(StellarSuit.SolarFlare, 2)],
+            currentCommanderIndex: 0,
+            phase: TurnPhase.GameOver);
+
+        var gameOverPreview = _previewService.ComputePreview(gameOverView, "p1");
+        Assert.False(gameOverPreview.IsMyTurn);
+        Assert.Equal(TurnPhase.GameOver, gameOverPreview.Phase);
+        Assert.Empty(gameOverPreview.RivalRaids);
     }
 }

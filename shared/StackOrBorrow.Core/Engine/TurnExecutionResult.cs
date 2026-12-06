@@ -1,3 +1,10 @@
+/*
+ * File: TurnExecutionResult.cs
+ * Purpose: Defines result records returned by the game engine for move validation and turn execution.
+ * Structure:
+ *   - MoveValidationResult: Validity flag with optional error code and message plus Valid/Invalid factories
+ *   - TurnExecutionResult: Outcome pairing validation, resulting TableState, and emitted GameEvents
+ */
 using StackOrBorrow.Core.Events;
 using StackOrBorrow.Core.Models;
 

@@ -1,3 +1,11 @@
+/*
+ * File: Program.cs
+ * Purpose: Entry point and ASP.NET Core host configuration for the Stack Or Borrow Server API, SignalR hubs, and background services.
+ * Structure:
+ *   - EF Core (SQLite/PostgreSQL), ASP.NET Core Identity, JWT Bearer auth (including SignalR query-string tokens), and AdminOnly policy
+ *   - CORS, MVC controllers, and SignalR hubs configured with shared GameJsonSerializer options
+ *   - Observability sink/logger, game engine, RoomManagerService, TokenService, IdleRoomCleanupService, and database/role/admin seeding
+ */
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -8,6 +16,7 @@ using StackOrBorrow.Core.Serialization;
 using StackOrBorrow.Server.Api.Data;
 using StackOrBorrow.Server.Api.Data.Entities;
 using StackOrBorrow.Server.Api.Hubs;
+using StackOrBorrow.Server.Api.Observability;
 using StackOrBorrow.Server.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -135,6 +144,11 @@ builder.Services.AddSignalR()
             options.PayloadSerializerOptions.Converters.Add(converter);
         }
     });
+
+// SQLite-backed observability infrastructure
+builder.Services.AddSingleton<ISqliteObservabilitySink, SqliteObservabilitySink>();
+builder.Services.AddHostedService<SqliteObservabilityWriterService>();
+builder.Services.AddSingleton<ILoggerProvider, SqliteLoggerProvider>();
 
 // Core game engine & server services
 builder.Services.AddSingleton<IStackOrBorrowEngine, StackOrBorrowEngine>();

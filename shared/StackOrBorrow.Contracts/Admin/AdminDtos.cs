@@ -1,3 +1,13 @@
+/*
+ * File: AdminDtos.cs
+ * Purpose: Defines shared administrative, moderation, telemetry metrics, and observability log DTOs for Stack Or Borrow.
+ * Structure:
+ *   - ServerMetricsDto: Snapshot of active rooms, players, matches, and server uptime
+ *   - AdminAnnouncementRequest: Broadcast announcement payload with optional client attention flash
+ *   - ModerationActionType & ModerationActionRequest: Moderation action taxonomy and request contract
+ *   - PlayerModerationSummaryDto: Per-player online, mute, and ban status summary
+ *   - ObservabilityLogDto: Structured log entry contract for administrative diagnostics
+ */
 namespace StackOrBorrow.Contracts.Admin;
 
 public sealed record ServerMetricsDto(
@@ -35,3 +45,16 @@ public sealed record PlayerModerationSummaryDto(
     bool IsMuted,
     bool IsBanned,
     DateTimeOffset? LastSeenUtc);
+
+public sealed record ObservabilityLogDto(
+    long Id,
+    DateTimeOffset TimestampUtc,
+    string Level,
+    string Category,
+    string? CorrelationId,
+    string? RoomId,
+    string? PlayerId,
+    string? EventName,
+    string Message,
+    string? PayloadJson,
+    string? ExceptionDetails);

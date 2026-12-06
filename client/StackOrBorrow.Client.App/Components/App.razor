@@ -1,3 +1,10 @@
+@*
+ * File: App.razor
+ * Purpose: Root HTML document shell for the Stellar Mantis Blazor Server client application.
+ * Structure:
+ *   - HTML head metadata, stylesheet link (css/app.css), and InteractiveServer HeadOutlet
+ *   - Body mounting the InteractiveServer Routes component and blazor.web.js runtime script
+ *@
 <!DOCTYPE html>
 <html lang="en">
 
@@ -7,7 +14,7 @@
     <base href="/" />
     <link rel="stylesheet" href="css/app.css" />
     <HeadOutlet @rendermode="InteractiveServer" />
-    <title>Stack Or Borrow</title>
+    <title>Stellar Mantis — Cosmic Edition</title>
 </head>
 
 <body>

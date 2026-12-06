@@ -1,3 +1,11 @@
+/*
+ * File: HubContracts.cs
+ * Purpose: Defines strongly typed SignalR hub client and server interfaces for lobbies, game rooms, and admin monitoring.
+ * Structure:
+ *   - ILobbyHubServer & ILobbyHubClient: Public room discovery, creation, and lifecycle broadcast contracts
+ *   - IGameRoomHubServer & IGameRoomHubClient: Room membership, readiness, turn submission, chat, and table update contracts
+ *   - IAdminHubClient: Real-time server metrics and room list push notifications for administrators
+ */
 using StackOrBorrow.Contracts.Admin;
 using StackOrBorrow.Contracts.Gameplay;
 using StackOrBorrow.Contracts.Notifications;
@@ -33,7 +41,7 @@ public interface IGameRoomHubServer
 public interface IGameRoomHubClient
 {
     Task RoomStateUpdatedAsync(RoomDetailDto room);
-    Task TableStateUpdatedAsync(TableState state, ActionResultDto lastAction);
+    Task TableStateUpdatedAsync(ClientTableView tableView, ActionResultDto lastAction);
     Task ChatMessageReceivedAsync(ChatMessageDto message);
     Task PlayerConnectionChangedAsync(string playerId, bool isConnected);
     Task ReceiveNotificationAsync(NotificationPayload notification);

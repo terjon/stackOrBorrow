@@ -1,3 +1,10 @@
+/*
+ * File: admin.css
+ * Purpose: Global dark-theme stylesheet for the Stack Or Borrow Admin Blazor Server web console.
+ * Structure:
+ *   - CSS custom properties (:root palette) and base layout rules (.admin-shell, .sidebar, .main-content)
+ *   - Component styling for navigation links, metric cards, data tables, buttons, form controls, status badges, and banners
+ */
 :root {
     --bg: #0f172a;
     --surface: #1e293b;

@@ -1,9 +1,16 @@
+@*
+ * File: Settings.razor
+ * Purpose: Command Bridge Settings page allowing players to configure server URL, callsign, tactical HUD, audio, theme, notifications, and tray behavior.
+ * Structure:
+ *   - Markup: Status alert banner, Server & Commander Profile card, Tactical HUD & Appearance card, Desktop Notifications & Tray card, and save action buttons
+ *   - @code: Loads ClientSettings into form state, persists updates via ClientSettingsService, and optionally reconnects GameHubClientService
+ *@
 @page "/settings"
 @inject ClientSettingsService SettingsService
 @inject GameHubClientService HubClient
 
 <div class="settings-container">
-    <h1>Client Settings</h1>
+    <h1>Command Bridge Settings</h1>
     <p class="subtitle">Preferences are stored locally in your AppData profile.</p>
 
     @if (!string.IsNullOrWhiteSpace(_statusMessage))
@@ -14,7 +21,7 @@
     }
 
     <section class="settings-card">
-        <h2>Server &amp; Profile</h2>
+        <h2>Server &amp; Commander Profile</h2>
 
         <div class="form-field">
             <label for="serverUrl">Game Server URL</label>
@@ -22,13 +29,18 @@
         </div>
 
         <div class="form-field">
-            <label for="displayName">Player Display Name</label>
-            <input id="displayName" class="text-input" @bind="_playerDisplayName" placeholder="Player" />
+            <label for="displayName">Commander Callsign</label>
+            <input id="displayName" class="text-input" @bind="_playerDisplayName" placeholder="Commander" />
         </div>
     </section>
 
     <section class="settings-card">
-        <h2>Audio &amp; Appearance</h2>
+        <h2>Tactical HUD &amp; Appearance</h2>
+
+        <label class="checkbox-row">
+            <input type="checkbox" @bind="_showProbabilityHelper" />
+            <span>Show Sensor Ping tactical probability &amp; haul helper on bridge</span>
+        </label>
 
         <div class="form-field">
             <label for="audioVolume">Sound Effects Volume: @Math.Round(_audioVolume * 100)%</label>
@@ -42,10 +54,10 @@
         </div>
 
         <div class="form-field">
-            <label for="theme">Theme</label>
+            <label for="theme">Bridge Theme</label>
             <select id="theme" class="select-input" @bind="_theme">
-                <option value="dark">Dark Felt (Default)</option>
-                <option value="light">Light Tabletop</option>
+                <option value="dark">Deep Space Dark (Default)</option>
+                <option value="light">Observatory Light</option>
             </select>
         </div>
     </section>
@@ -60,17 +72,17 @@
 
         <label class="checkbox-row">
             <input type="checkbox" @bind="_notifyOnTurnStart" disabled="@(!_enableNotifications)" />
-            <span>Notify when my turn starts</span>
+            <span>Notify when my turn or Chain Piracy extra turn starts</span>
         </label>
 
         <label class="checkbox-row">
-            <input type="checkbox" @bind="_notifyOnStackBorrowed" disabled="@(!_enableNotifications)" />
-            <span>Notify when an opponent borrows from my stack</span>
+            <input type="checkbox" @bind="_notifyOnSectorPirated" disabled="@(!_enableNotifications)" />
+            <span>Notify when a rival pirates my Sector Bay</span>
         </label>
 
         <label class="checkbox-row">
             <input type="checkbox" @bind="_notifyOnRoomInvite" disabled="@(!_enableNotifications)" />
-            <span>Notify on room invites</span>
+            <span>Notify on sector room invites</span>
         </label>
 
         <label class="checkbox-row">
@@ -92,12 +104,13 @@
 
 @code {
     private string _serverUrl = "https://localhost:7140";
-    private string _playerDisplayName = "Player";
+    private string _playerDisplayName = "Commander";
     private double _audioVolume = 0.75;
     private string _theme = "dark";
+    private bool _showProbabilityHelper = true;
     private bool _enableNotifications = true;
     private bool _notifyOnTurnStart = true;
-    private bool _notifyOnStackBorrowed = true;
+    private bool _notifyOnSectorPirated = true;
     private bool _notifyOnRoomInvite = true;
     private bool _flashWindow = true;
     private bool _minimizeToTray = true;
@@ -117,9 +130,10 @@
         _playerDisplayName = settings.PlayerDisplayName;
         _audioVolume = settings.AudioVolume;
         _theme = settings.Theme;
+        _showProbabilityHelper = settings.ShowProbabilityHelper;
         _enableNotifications = settings.EnableDesktopNotifications;
         _notifyOnTurnStart = settings.NotifyOnTurnStart;
-        _notifyOnStackBorrowed = settings.NotifyOnStackBorrowed;
+        _notifyOnSectorPirated = settings.NotifyOnSectorPirated;
         _notifyOnRoomInvite = settings.NotifyOnRoomInvite;
         _flashWindow = settings.FlashWindowOnNotification;
         _minimizeToTray = settings.MinimizeToTrayOnClose;
@@ -131,9 +145,10 @@
         PlayerDisplayName = _playerDisplayName,
         AudioVolume = _audioVolume,
         Theme = _theme,
+        ShowProbabilityHelper = _showProbabilityHelper,
         EnableDesktopNotifications = _enableNotifications,
         NotifyOnTurnStart = _notifyOnTurnStart,
-        NotifyOnStackBorrowed = _notifyOnStackBorrowed,
+        NotifyOnSectorPirated = _notifyOnSectorPirated,
         NotifyOnRoomInvite = _notifyOnRoomInvite,
         FlashWindowOnNotification = _flashWindow,
         MinimizeToTrayOnClose = _minimizeToTray

@@ -1,3 +1,10 @@
+/*
+ * File: AdminHubConnectionService.cs
+ * Purpose: Manages the SignalR client connection to /hubs/admin so the Admin UI receives live server metrics and room list updates.
+ * Structure:
+ *   - HubConnection lifecycle management (ConnectAsync, DisconnectAsync, DisposeAsync) with bearer auth and GameJsonSerializer protocol
+ *   - Cached LatestMetrics/LatestRooms state and change notification events for Blazor components
+ */
 using Microsoft.AspNetCore.SignalR.Client;
 using StackOrBorrow.Contracts.Admin;
 using StackOrBorrow.Contracts.Hubs;

@@ -1,3 +1,11 @@
+/*
+ * File: StackOrBorrowDbContext.cs
+ * Purpose: EF Core IdentityDbContext managing SQLite persistence for player accounts, match history, move logs, moderation records, and observability logs.
+ * Structure:
+ *   - DbSet properties for Matches, MoveLogs, ModerationRecords, and ObservabilityLogs
+ *   - OnModelCreating configuration defining keys, column constraints, relationships, ISO-8601 UTC timestamp conversion, and indexes
+ */
+using System.Globalization;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using StackOrBorrow.Server.Api.Data.Entities;
@@ -14,6 +22,7 @@ public class StackOrBorrowDbContext : IdentityDbContext<PlayerAccount>
     public DbSet<MatchRecord> Matches => Set<MatchRecord>();
     public DbSet<MoveLogEntry> MoveLogs => Set<MoveLogEntry>();
     public DbSet<ModerationRecord> ModerationRecords => Set<ModerationRecord>();
+    public DbSet<ObservabilityLogEntry> ObservabilityLogs => Set<ObservabilityLogEntry>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -57,6 +66,26 @@ public class StackOrBorrowDbContext : IdentityDbContext<PlayerAccount>
             entity.Property(r => r.RoomId).HasMaxLength(64);
             entity.HasIndex(r => r.TargetUserId);
             entity.HasIndex(r => r.CreatedAtUtc);
+        });
+
+        builder.Entity<ObservabilityLogEntry>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.TimestampUtc)
+                .HasConversion(
+                    v => v.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture),
+                    v => DateTimeOffset.Parse(v, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind));
+            entity.Property(e => e.Level).HasMaxLength(32).IsRequired();
+            entity.Property(e => e.Category).HasMaxLength(256).IsRequired();
+            entity.Property(e => e.CorrelationId).HasMaxLength(128);
+            entity.Property(e => e.RoomId).HasMaxLength(64);
+            entity.Property(e => e.PlayerId).HasMaxLength(64);
+            entity.Property(e => e.EventName).HasMaxLength(128);
+            entity.Property(e => e.Message).IsRequired();
+            entity.HasIndex(e => e.TimestampUtc);
+            entity.HasIndex(e => e.RoomId);
+            entity.HasIndex(e => e.CorrelationId);
+            entity.HasIndex(e => e.Level);
         });
     }
 }

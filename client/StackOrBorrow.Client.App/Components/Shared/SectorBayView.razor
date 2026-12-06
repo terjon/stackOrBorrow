@@ -1,0 +1,72 @@
+@*
+ * File: SectorBayView.razor
+ * Purpose: Reusable component that renders a commander's exposed Sector Bay card stacks grouped by stellar suit with active Sensor Ping match highlighting.
+ * Structure:
+ *   - Markup: Empty-bay fallback or ordered grid of suit stacks with SVG suit chips, stack counts, PING match badges, and compact TelemetryCardFront previews
+ *   - @code: Parameters for stacks, active SensorPing, interactivity, compact mode, and click callback dispatch
+ *@
+@using StackOrBorrow.Client.App.Services
+@using StackOrBorrow.Core.Models
+
+<div class="sector-bay @(Compact ? "sector-bay-compact" : string.Empty)" aria-label="Sector Bay">
+    @if (Stacks.Count == 0)
+    {
+        <div class="sector-bay-empty">
+            <span class="muted-hint">Sector Bay empty — no active telemetry stacks</span>
+        </div>
+    }
+    else
+    {
+        <div class="sector-stacks-grid">
+            @foreach (var stack in Stacks.OrderBy(s => s.Suit))
+            {
+                var info = StellarSuitMetadata.Get(stack.Suit);
+                var isMatching = ActiveSensorPing is not null && ActiveSensorPing.Contains(stack.Suit);
+                var stackClasses = $"sector-stack {(isMatching ? "sector-stack-highlighted" : string.Empty)} {(IsInteractive ? "sector-stack-interactive" : string.Empty)}";
+
+                <div @key="stack.Suit"
+                     class="@stackClasses"
+                     data-suit="@stack.Suit"
+                     data-matching="@isMatching.ToString().ToLowerInvariant()"
+                     style="--suit-primary: @info.PrimaryHex; --suit-accent: @info.AccentHex;"
+                     @onclick="() => HandleStackClickAsync(stack)">
+                    <div class="sector-stack-header">
+                        <span class="suit-chip">
+                            <svg viewBox="0 0 100 100" class="suit-chip-icon" aria-hidden="true">
+                                <use href="@info.AtlasHref" />
+                            </svg>
+                            <span>@info.ShortCode</span>
+                        </span>
+                        <span class="sector-stack-count">×@stack.Count</span>
+                        @if (isMatching)
+                        {
+                            <span class="ping-match-pill">PING</span>
+                        }
+                    </div>
+
+                    @if (stack.Count > 0)
+                    {
+                        <div class="sector-stack-cards">
+                            <div class="sector-card-slot">
+                                <TelemetryCardFront Card="stack.Cards[0]" IsCompact="true" IsHighlighted="isMatching" />
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SectorStack> Stacks { get; set; } = Array.Empty<SectorStack>();
+    [Parameter] public SensorPing? ActiveSensorPing { get; set; }
+    [Parameter] public bool IsInteractive { get; set; }
+    [Parameter] public bool Compact { get; set; }
+    [Parameter] public EventCallback<SectorStack> OnStackClick { get; set; }
+
+    private Task HandleStackClickAsync(SectorStack stack) =>
+        IsInteractive && OnStackClick.HasDelegate
+            ? OnStackClick.InvokeAsync(stack)
+            : Task.CompletedTask;
+}

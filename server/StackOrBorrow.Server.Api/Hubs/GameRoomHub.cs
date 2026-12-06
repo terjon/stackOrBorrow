@@ -1,3 +1,12 @@
+/*
+ * File: GameRoomHub.cs
+ * Purpose: Real-time SignalR hub orchestrating room membership, readiness, match starts, gameplay actions, chat, and SQLite match persistence.
+ * Structure:
+ *   - Connection tracking (OnConnectedAsync/OnDisconnectedAsync) and room group management
+ *   - Room lifecycle methods (JoinRoomAsync, LeaveRoomAsync, SetReadyAsync, StartMatchAsync)
+ *   - Gameplay action execution (SubmitActionAsync) with event-driven player notifications and MatchRecord/MoveLogEntry persistence
+ *   - Mute-checked room chat broadcasting (SendChatMessageAsync) and identity claim helpers
+ */
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -7,6 +16,7 @@ using StackOrBorrow.Contracts.Hubs;
 using StackOrBorrow.Contracts.Notifications;
 using StackOrBorrow.Contracts.Rooms;
 using StackOrBorrow.Core.Events;
+using StackOrBorrow.Core.Models;
 using StackOrBorrow.Core.Serialization;
 using StackOrBorrow.Server.Api.Data;
 using StackOrBorrow.Server.Api.Data.Entities;
@@ -126,18 +136,18 @@ public sealed class GameRoomHub : Hub<IGameRoomHubClient>, IGameRoomHubServer
 
         await Clients.Group(RoomGroup(roomId)).RoomStateUpdatedAsync(detail);
 
-        if (detail.CurrentTableState is not null)
+        if (detail.CurrentTableView is not null)
         {
-            var initialResult = new ActionResultDto(true, null, null, detail.CurrentTableState, Array.Empty<GameEvent>());
-            await Clients.Group(RoomGroup(roomId)).TableStateUpdatedAsync(detail.CurrentTableState, initialResult);
+            var initialResult = new ActionResultDto(true, null, null, detail.CurrentTableView, Array.Empty<GameEvent>());
+            await Clients.Group(RoomGroup(roomId)).TableStateUpdatedAsync(detail.CurrentTableView, initialResult);
 
             await PersistMatchStartedAsync(detail);
 
-            var firstPlayer = detail.CurrentTableState.CurrentPlayer;
-            await Clients.User(firstPlayer.PlayerId).ReceiveNotificationAsync(new NotificationPayload(
+            var firstCommander = detail.CurrentTableView.CurrentCommander;
+            await Clients.User(firstCommander.PlayerId).ReceiveNotificationAsync(new NotificationPayload(
                 NotificationType.TurnStarted,
                 "Your Turn!",
-                $"Match started in '{detail.RoomName}'. It is your turn to draw.",
+                $"Match started in '{detail.RoomName}'. Choose Harvest or Space Piracy.",
                 detail.RoomId,
                 DateTimeOffset.UtcNow));
         }
@@ -150,13 +160,13 @@ public sealed class GameRoomHub : Hub<IGameRoomHubClient>, IGameRoomHubServer
         var userId = GetRequiredUserId();
         var result = await _roomManager.SubmitActionAsync(request.RoomId, userId, request.Action);
 
-        if (!result.Success || result.UpdatedState is null)
+        if (!result.Success || result.UpdatedTableView is null)
         {
             return result;
         }
 
         var groupName = RoomGroup(request.RoomId);
-        await Clients.Group(groupName).TableStateUpdatedAsync(result.UpdatedState, result);
+        await Clients.Group(groupName).TableStateUpdatedAsync(result.UpdatedTableView, result);
 
         await PersistMoveAndMatchCompletionAsync(request, result);
 
@@ -164,17 +174,27 @@ public sealed class GameRoomHub : Hub<IGameRoomHubClient>, IGameRoomHubServer
         {
             switch (gameEvent)
             {
-                case CardBorrowedEvent borrowed:
+                case CardsPiratedEvent pirated:
                 {
-                    var borrowerName = result.UpdatedState.Players
-                        .FirstOrDefault(p => p.PlayerId == borrowed.BorrowerPlayerId)?.DisplayName ?? "An opponent";
+                    var raiderName = result.UpdatedTableView.Commanders
+                        .FirstOrDefault(c => c.PlayerId == pirated.RaiderPlayerId)?.DisplayName ?? "A rival commander";
 
-                    await Clients.User(borrowed.VictimPlayerId).ReceiveNotificationAsync(new NotificationPayload(
-                        NotificationType.StackBorrowed,
-                        "Stack Borrowed!",
-                        $"{borrowerName} borrowed {borrowed.BorrowedCard.DisplayLabel} from your stack.",
+                    await Clients.User(pirated.VictimPlayerId).ReceiveNotificationAsync(new NotificationPayload(
+                        NotificationType.SectorPirated,
+                        "Sector Pirated!",
+                        $"{raiderName} pirated {pirated.StolenCardCount} {pirated.Suit} card(s) from your Sector Bay.",
                         request.RoomId,
-                        borrowed.OccurredAtUtc));
+                        pirated.OccurredAtUtc));
+                    break;
+                }
+                case ExtraTurnGrantedEvent extraTurn:
+                {
+                    await Clients.User(extraTurn.PlayerId).ReceiveNotificationAsync(new NotificationPayload(
+                        NotificationType.ExtraTurnGranted,
+                        "Extra Turn Granted!",
+                        extraTurn.Reason,
+                        request.RoomId,
+                        extraTurn.OccurredAtUtc));
                     break;
                 }
                 case TurnAdvancedEvent turnAdvanced:
@@ -182,20 +202,24 @@ public sealed class GameRoomHub : Hub<IGameRoomHubClient>, IGameRoomHubServer
                     await Clients.User(turnAdvanced.NextPlayerId).ReceiveNotificationAsync(new NotificationPayload(
                         NotificationType.TurnStarted,
                         "Your Turn!",
-                        $"Turn {turnAdvanced.TurnNumber} has begun. Make your move!",
+                        $"Turn {turnAdvanced.TurnNumber} has begun. Choose Harvest or Space Piracy!",
                         request.RoomId,
                         turnAdvanced.OccurredAtUtc));
                     break;
                 }
                 case GameWonEvent won:
                 {
-                    var winnerName = result.UpdatedState.Players
-                        .FirstOrDefault(p => p.PlayerId == won.WinnerPlayerId)?.DisplayName ?? "A player";
+                    var winnerName = result.UpdatedTableView.Commanders
+                        .FirstOrDefault(c => c.PlayerId == won.WinnerPlayerId)?.DisplayName ?? "A commander";
+
+                    var winMessage = won.IsDraw
+                        ? $"Match ended in a draw with {won.WinningVaultCount} cards in the Warp Vault."
+                        : $"{winnerName} won the match with {won.WinningVaultCount} cards in their Warp Vault!";
 
                     await Clients.Group(groupName).ReceiveNotificationAsync(new NotificationPayload(
                         NotificationType.MatchCompleted,
                         "Match Completed",
-                        $"{winnerName} won the match with {won.WinningScore} points!",
+                        winMessage,
                         request.RoomId,
                         won.OccurredAtUtc));
 
@@ -261,7 +285,7 @@ public sealed class GameRoomHub : Hub<IGameRoomHubClient>, IGameRoomHubServer
 
     private async Task PersistMatchStartedAsync(RoomDetailDto detail)
     {
-        if (detail.CurrentTableState is null)
+        if (detail.CurrentTableView is null)
         {
             return;
         }
@@ -271,7 +295,7 @@ public sealed class GameRoomHub : Hub<IGameRoomHubClient>, IGameRoomHubServer
 
         var record = new MatchRecord
         {
-            MatchId = detail.CurrentTableState.GameId,
+            MatchId = detail.CurrentTableView.GameId,
             RoomId = detail.RoomId,
             RoomName = detail.RoomName,
             StartedAtUtc = DateTimeOffset.UtcNow,
@@ -284,7 +308,7 @@ public sealed class GameRoomHub : Hub<IGameRoomHubClient>, IGameRoomHubServer
 
     private async Task PersistMoveAndMatchCompletionAsync(SubmitActionRequest request, ActionResultDto result)
     {
-        if (result.UpdatedState is null)
+        if (result.UpdatedTableView is null)
         {
             return;
         }
@@ -292,7 +316,7 @@ public sealed class GameRoomHub : Hub<IGameRoomHubClient>, IGameRoomHubServer
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<StackOrBorrowDbContext>();
 
-        var match = await db.Matches.FindAsync(result.UpdatedState.GameId);
+        var match = await db.Matches.FindAsync(result.UpdatedTableView.GameId);
         if (match is null)
         {
             return;
@@ -301,7 +325,7 @@ public sealed class GameRoomHub : Hub<IGameRoomHubClient>, IGameRoomHubServer
         db.MoveLogs.Add(new MoveLogEntry
         {
             MatchId = match.MatchId,
-            TurnNumber = result.UpdatedState.TurnNumber,
+            TurnNumber = result.UpdatedTableView.TurnNumber,
             PlayerId = request.Action.PlayerId,
             ActionType = request.Action.GetType().Name,
             ActionPayloadJson = JsonSerializer.Serialize(request.Action, GameJsonSerializer.DefaultOptions),
@@ -309,12 +333,12 @@ public sealed class GameRoomHub : Hub<IGameRoomHubClient>, IGameRoomHubServer
             OccurredAtUtc = DateTimeOffset.UtcNow
         });
 
-        match.TotalTurns = result.UpdatedState.TurnNumber;
-        if (result.UpdatedState.WinnerPlayerId is not null)
+        match.TotalTurns = result.UpdatedTableView.TurnNumber;
+        if (result.UpdatedTableView.Phase == TurnPhase.GameOver)
         {
-            match.WinnerPlayerId = result.UpdatedState.WinnerPlayerId;
+            match.WinnerPlayerId = result.UpdatedTableView.WinnerPlayerId;
             match.CompletedAtUtc = DateTimeOffset.UtcNow;
-            match.FinalStateJson = JsonSerializer.Serialize(result.UpdatedState, GameJsonSerializer.DefaultOptions);
+            match.FinalStateJson = JsonSerializer.Serialize(result.UpdatedTableView, GameJsonSerializer.DefaultOptions);
         }
 
         await db.SaveChangesAsync();

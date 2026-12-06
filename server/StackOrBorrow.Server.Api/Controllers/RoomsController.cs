@@ -1,3 +1,10 @@
+/*
+ * File: RoomsController.cs
+ * Purpose: REST API controller for listing public game rooms, retrieving room details, and creating new rooms.
+ * Structure:
+ *   - GET endpoints for public room summaries and individual room details
+ *   - Authorized POST endpoint creating rooms via IRoomManagerService and broadcasting updates to LobbyHub and AdminHub
+ */
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;

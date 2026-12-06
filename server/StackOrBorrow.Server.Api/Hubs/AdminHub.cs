@@ -1,3 +1,10 @@
+/*
+ * File: AdminHub.cs
+ * Purpose: Admin-authorized SignalR hub pushing live server metrics and room-list snapshots to connected admin consoles.
+ * Structure:
+ *   - OnConnectedAsync pushing initial metrics and room list to the connecting admin
+ *   - RequestSnapshotAsync allowing on-demand refresh of metrics and room summaries
+ */
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using StackOrBorrow.Contracts.Hubs;

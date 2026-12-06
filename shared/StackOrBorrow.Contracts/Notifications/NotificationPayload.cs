@@ -1,12 +1,20 @@
+/*
+ * File: NotificationPayload.cs
+ * Purpose: Defines notification categories and payload contracts pushed to clients for turn alerts, piracy events, invites, and announcements.
+ * Structure:
+ *   - NotificationType: Enum of gameplay, room, and server-wide notification kinds
+ *   - NotificationPayload: Immutable record carrying notification type, title, message, optional room ID, and timestamp
+ */
 namespace StackOrBorrow.Contracts.Notifications;
 
 public enum NotificationType
 {
     TurnStarted = 0,
-    StackBorrowed = 1,
-    RoomInvite = 2,
-    ServerAnnouncement = 3,
-    MatchCompleted = 4
+    SectorPirated = 1,
+    ExtraTurnGranted = 2,
+    RoomInvite = 3,
+    ServerAnnouncement = 4,
+    MatchCompleted = 5
 }
 
 public sealed record NotificationPayload(

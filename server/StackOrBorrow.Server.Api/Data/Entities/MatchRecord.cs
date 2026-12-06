@@ -1,3 +1,10 @@
+/*
+ * File: MatchRecord.cs
+ * Purpose: EF Core entity representing a persisted Stack Or Borrow match record in SQLite.
+ * Structure:
+ *   - Match metadata properties (MatchId, RoomId, RoomName, timestamps, winner, turn count)
+ *   - Serialized participant/final-state JSON payloads and navigation collection to MoveLogEntry
+ */
 namespace StackOrBorrow.Server.Api.Data.Entities;
 
 public class MatchRecord

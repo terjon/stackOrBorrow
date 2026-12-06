@@ -1,4 +1,12 @@
+/*
+ * File: GameRoomInstance.cs
+ * Purpose: In-memory room state container holding participants, rule options, active TableState, and synchronization lock for a single Stack Or Borrow room.
+ * Structure:
+ *   - RoomParticipant representing a player or spectator with readiness, connection, and host flags
+ *   - GameRoomInstance managing room metadata, per-room SemaphoreSlim lock, redacted table projection, and DTO mapping
+ */
 using StackOrBorrow.Contracts.Rooms;
+using StackOrBorrow.Core.Engine;
 using StackOrBorrow.Core.Models;
 
 namespace StackOrBorrow.Server.Api.Services;
@@ -28,7 +36,7 @@ public sealed class GameRoomInstance : IDisposable
     public string InviteCode { get; }
     public RoomVisibility Visibility { get; }
     public string? PasswordHash { get; }
-    public GameRuleOptions RuleOptions { get; }
+    public CosmicRuleOptions RuleOptions { get; }
     public DateTimeOffset CreatedAtUtc { get; }
     public DateTimeOffset LastActivityUtc { get; private set; }
     public RoomStatus Status { get; set; } = RoomStatus.Lobby;
@@ -45,7 +53,7 @@ public sealed class GameRoomInstance : IDisposable
         string inviteCode,
         RoomVisibility visibility,
         string? passwordHash,
-        GameRuleOptions ruleOptions,
+        CosmicRuleOptions ruleOptions,
         string hostPlayerId,
         string hostDisplayName)
     {
@@ -75,6 +83,9 @@ public sealed class GameRoomInstance : IDisposable
     public int ActivePlayerCount => Participants.Values.Count(p => !p.IsSpectator);
     public int SpectatorCount => Participants.Values.Count(p => p.IsSpectator);
 
+    public ClientTableView? GetRedactedTableView() =>
+        CurrentTableState is null ? null : TableViewProjector.Project(CurrentTableState);
+
     public RoomSummaryDto ToSummaryDto()
     {
         var hostName = Participants.TryGetValue(HostPlayerId, out var host)
@@ -86,8 +97,10 @@ public sealed class GameRoomInstance : IDisposable
             RoomName,
             Visibility,
             Status,
+            RuleOptions.Edition,
+            RuleOptions.HardcoreTelemetry,
             ActivePlayerCount,
-            RuleOptions.MaxPlayers,
+            RuleOptions.EffectiveMaxPlayers,
             SpectatorCount,
             hostName,
             CreatedAtUtc);
@@ -101,7 +114,7 @@ public sealed class GameRoomInstance : IDisposable
         Status,
         RuleOptions,
         Participants.Values.Select(p => p.ToDto()).ToList(),
-        CurrentTableState,
+        GetRedactedTableView(),
         CreatedAtUtc,
         LastActivityUtc);
 

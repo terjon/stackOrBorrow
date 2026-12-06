@@ -1,0 +1,45 @@
+@*
+ * File: WarpVaultView.razor
+ * Purpose: Displays a commander's encrypted Warp Vault score progress bar toward the match victory target, highlighting near-victory danger states.
+ * Structure:
+ *   - Markup: Vault header with SVG lock icon and count/target readout, accessible progress bar track, and full-mode footer showing remaining cards to win
+ *   - @code: Parameters (VaultCount, WinningVaultTarget, Compact, Label) and computed progress percentage, remaining count, and near-victory flag
+ *@
+@using StackOrBorrow.Client.App.Services
+
+<div class="warp-vault @(Compact ? "warp-vault-compact" : string.Empty) @(IsNearVictory ? "warp-vault-near-win" : string.Empty)"
+     aria-label="@($"{Label}: {VaultCount} of {WinningVaultTarget} encrypted cards")">
+    <div class="warp-vault-header">
+        <div class="warp-vault-title">
+            <svg viewBox="0 0 100 100" class="warp-vault-icon" aria-hidden="true">
+                <use href="@StellarSuitMetadata.WarpVaultIconHref" />
+            </svg>
+            <span>@Label</span>
+        </div>
+        <span class="warp-vault-counter">@VaultCount / @WinningVaultTarget</span>
+    </div>
+
+    <div class="warp-vault-progress-track" role="progressbar" aria-valuenow="@VaultCount" aria-valuemin="0" aria-valuemax="@WinningVaultTarget">
+        <div class="warp-vault-progress-fill" style="width: @ProgressPercent%;"></div>
+    </div>
+
+    @if (!Compact)
+    {
+        <div class="warp-vault-footer">
+            <span class="encrypted-tag">ENCRYPTED</span>
+            <span class="muted-hint">@RemainingToWin remaining to warp</span>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public int VaultCount { get; set; }
+    [Parameter] public int WinningVaultTarget { get; set; } = 10;
+    [Parameter] public bool Compact { get; set; }
+    [Parameter] public string Label { get; set; } = "Warp Vault";
+
+    private int EffectiveTarget => Math.Max(1, WinningVaultTarget);
+    private int ProgressPercent => (int)Math.Clamp(Math.Round((double)VaultCount / EffectiveTarget * 100.0), 0, 100);
+    private int RemainingToWin => Math.Max(0, EffectiveTarget - VaultCount);
+    private bool IsNearVictory => VaultCount >= Math.Max(1, EffectiveTarget - 2);
+}

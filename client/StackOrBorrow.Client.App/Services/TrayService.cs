@@ -1,3 +1,10 @@
+/*
+ * File: TrayService.cs
+ * Purpose: Registers and manages the native OS system tray icon and context menu when running under Electron.NET.
+ * Structure:
+ *   - TrayService class initializing the Electron tray menu (Show / Quit) and click-to-restore behavior
+ *   - RestoreWindow and ResolveTrayIconPath helper methods
+ */
 using ElectronNET.API;
 using ElectronNET.API.Entities;
 

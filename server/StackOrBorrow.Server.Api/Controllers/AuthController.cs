@@ -1,3 +1,11 @@
+/*
+ * File: AuthController.cs
+ * Purpose: Authentication REST API controller handling player registration, credential login, and guest session issuance.
+ * Structure:
+ *   - POST /api/auth/register creating a PlayerAccount via ASP.NET Core Identity and issuing a JWT
+ *   - POST /api/auth/login validating credentials and active ban status before issuing a JWT
+ *   - POST /api/auth/guest issuing ephemeral guest session tokens via TokenService
+ */
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using StackOrBorrow.Contracts.Auth;

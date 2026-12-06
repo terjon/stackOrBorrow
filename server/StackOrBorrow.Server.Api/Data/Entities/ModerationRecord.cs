@@ -1,3 +1,9 @@
+/*
+ * File: ModerationRecord.cs
+ * Purpose: EF Core audit entity recording administrative moderation actions taken against players.
+ * Structure:
+ *   - Target/issuer identifiers, ModerationActionType, reason, optional RoomId, and creation/expiration timestamps
+ */
 using StackOrBorrow.Contracts.Admin;
 
 namespace StackOrBorrow.Server.Api.Data.Entities;

@@ -1,3 +1,11 @@
+/*
+ * File: Program.cs
+ * Purpose: Entry point for the Stellar Mantis Blazor Server and Electron.NET desktop client application.
+ * Structure:
+ *   - WebApplicationBuilder setup registering Electron, InteractiveServer Razor components, core engine/bot, and client services
+ *   - HTTP middleware pipeline and Razor component routing
+ *   - BootstrapElectronAsync helper configuring desktop BrowserWindow options, OS-aware close/tray lifecycle, and notification forwarding
+ */
 using ElectronNET.API;
 using ElectronNET.API.Entities;
 using StackOrBorrow.Client.App.Components;
@@ -15,7 +23,7 @@ builder.Services.AddRazorComponents()
 
 // Core game engine & practice bot
 builder.Services.AddSingleton<IStackOrBorrowEngine, StackOrBorrowEngine>();
-builder.Services.AddSingleton<IBotPlayer, GreedyStackBot>();
+builder.Services.AddSingleton<IBotPlayer, StellarMantisBot>();
 builder.Services.AddSingleton<LocalMovePreviewService>();
 
 // Desktop & SignalR client services
@@ -33,6 +41,7 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseStaticFiles();
+app.MapStaticAssets();
 app.UseAntiforgery();
 
 app.MapRazorComponents<StackOrBorrow.Client.App.Components.App>()
@@ -66,7 +75,7 @@ static async Task BootstrapElectronAsync(WebApplication app)
         MinWidth = 1024,
         MinHeight = 700,
         Show = false,
-        Title = "Stack Or Borrow",
+        Title = "Stellar Mantis — Cosmic Edition",
         AutoHideMenuBar = !OperatingSystem.IsMacOS(),
         WebPreferences = new WebPreferences
         {

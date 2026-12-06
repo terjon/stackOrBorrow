@@ -1,3 +1,10 @@
+@*
+ * File: Lobby.razor
+ * Purpose: Command Lobby page for browsing, filtering, creating, and joining multiplayer sector rooms or launching offline practice matches.
+ * Structure:
+ *   - Markup: Header and offline practice banners, search/status/invite toolbar, live room grid cards, and Create Sector Room modal
+ *   - @code: Room list filtering, SignalR hub connection and room CRUD/join flows, real-time room event handlers, and IDisposable cleanup
+ *@
 @page "/"
 @page "/lobby"
 @inject GameHubClientService HubClient
@@ -8,16 +15,41 @@
 <div class="lobby-container">
     <section class="lobby-header">
         <div>
-            <h1>Game Lobby</h1>
-            <p class="subtitle">Join a public table, enter an invite code, or practice offline against a bot.</p>
+            <h1>Cosmic Command Lobby</h1>
+            <p class="subtitle">Join a multiplayer sector, enter an invite code, or launch offline practice against StellarMantisBot.</p>
         </div>
 
         <div class="lobby-header-actions">
-            <button type="button" class="btn btn-secondary" @onclick="StartPracticeMatch">
-                Practice vs Bot
+            <button type="button" class="btn btn-secondary" @onclick="StartDuelPractice">
+                1v1 Duel (15-Vault + Chain Piracy)
+            </button>
+            <button type="button" class="btn btn-secondary" @onclick="StartCosmicPractice">
+                4P Cosmic Skirmish (10-Vault)
             </button>
             <button type="button" class="btn btn-primary" @onclick="() => _showCreateModal = true">
-                + Create Room
+                + Create Sector Room
+            </button>
+        </div>
+    </section>
+
+    <section class="practice-banner">
+        <div class="practice-banner-card">
+            <div>
+                <h3>Offline Practice — 1v1 Duel</h3>
+                <p class="muted-hint">15-card Warp Vault target with Chain Piracy extra turns against StellarMantisBot.</p>
+            </div>
+            <button type="button" class="btn btn-primary" @onclick="StartDuelPractice">
+                Launch 1v1 Duel
+            </button>
+        </div>
+
+        <div class="practice-banner-card">
+            <div>
+                <h3>Offline Practice — 4-Player Cosmic Skirmish</h3>
+                <p class="muted-hint">10-card Warp Vault race against three probability-aware StellarMantisBot rivals.</p>
+            </div>
+            <button type="button" class="btn btn-secondary" @onclick="StartCosmicPractice">
+                Launch 4P Skirmish
             </button>
         </div>
     </section>
@@ -66,14 +98,17 @@
         @if (!HubClient.IsConnected)
         {
             <div class="empty-state-card">
-                <h3>Not connected to game server</h3>
+                <h3>Not connected to Stellar Mantis server</h3>
                 <p>Server: <code>@SettingsService.Current.ServerUrl</code></p>
                 <div class="button-row">
                     <button type="button" class="btn btn-primary" @onclick="ConnectAndLoadAsync" disabled="@_isLoading">
                         Connect to Server
                     </button>
-                    <button type="button" class="btn btn-secondary" @onclick="StartPracticeMatch">
-                        Play Offline vs Bot
+                    <button type="button" class="btn btn-secondary" @onclick="StartDuelPractice">
+                        Play 1v1 Duel Offline
+                    </button>
+                    <button type="button" class="btn btn-ghost" @onclick="StartCosmicPractice">
+                        Play 4P Skirmish Offline
                     </button>
                 </div>
             </div>
@@ -81,8 +116,8 @@
         else if (!FilteredRooms.Any())
         {
             <div class="empty-state-card">
-                <h3>No matching rooms</h3>
-                <p>Create a new room or start a quick practice game against the bot.</p>
+                <h3>No active multiplayer sectors</h3>
+                <p>Create a new room or launch an offline match against StellarMantisBot.</p>
             </div>
         }
         else
@@ -97,9 +132,17 @@
                         </span>
                     </div>
 
+                    <div class="room-badges">
+                        <span class="edition-badge">@FormatEdition(room.Edition)</span>
+                        @if (room.HardcoreTelemetry)
+                        {
+                            <span class="hardcore-badge">Hardcore Telemetry</span>
+                        }
+                    </div>
+
                     <div class="room-meta">
                         <span>Host: <strong>@room.HostDisplayName</strong></span>
-                        <span>Players: <strong>@room.PlayerCount / @room.MaxPlayers</strong></span>
+                        <span>Commanders: <strong>@room.PlayerCount / @room.MaxPlayers</strong></span>
                         @if (room.SpectatorCount > 0)
                         {
                             <span>Spectators: @room.SpectatorCount</span>
@@ -111,7 +154,7 @@
                                 class="btn btn-primary"
                                 disabled="@(room.Status != RoomStatus.Lobby || room.PlayerCount >= room.MaxPlayers)"
                                 @onclick="() => JoinRoomAsync(room.RoomId, asSpectator: false)">
-                            Join Seat
+                            Join Bridge
                         </button>
                         <button type="button"
                                 class="btn btn-ghost"
@@ -129,11 +172,35 @@
 {
     <div class="modal-backdrop" @onclick="() => _showCreateModal = false">
         <div class="modal-card" @onclick:stopPropagation="true">
-            <h2>Create Game Room</h2>
+            <h2>Create Cosmic Sector Room</h2>
 
             <div class="form-field">
                 <label for="roomName">Room Name</label>
-                <input id="roomName" class="text-input" @bind="_newRoomName" placeholder="Friday Night Stackers" />
+                <input id="roomName" class="text-input" @bind="_newRoomName" placeholder="Orion Arm Skirmish" />
+            </div>
+
+            <div class="form-row">
+                <div class="form-field">
+                    <label for="edition">Deck Edition</label>
+                    <select id="edition" class="select-input" @bind="_newRoomEdition" @bind:after="ClampMaxPlayersForEdition">
+                        <option value="@DeckEdition.Standard105">Standard 105 (7 Suits, 2–6p)</option>
+                        <option value="@DeckEdition.EscapePod60">Escape Pod 60 (6 Suits, 2–4p)</option>
+                    </select>
+                </div>
+
+                <div class="form-field">
+                    <label for="maxPlayers">Max Commanders</label>
+                    <select id="maxPlayers" class="select-input" @bind="_newRoomMaxPlayers">
+                        <option value="2">2 Commanders (15-Vault Duel)</option>
+                        <option value="3">3 Commanders (10-Vault)</option>
+                        <option value="4">4 Commanders (10-Vault)</option>
+                        @if (_newRoomEdition == DeckEdition.Standard105)
+                        {
+                            <option value="5">5 Commanders (10-Vault)</option>
+                            <option value="6">6 Commanders (10-Vault)</option>
+                        }
+                    </select>
+                </div>
             </div>
 
             <div class="form-row">
@@ -146,24 +213,20 @@
                 </div>
 
                 <div class="form-field">
-                    <label for="maxPlayers">Max Players</label>
-                    <select id="maxPlayers" class="select-input" @bind="_newRoomMaxPlayers">
-                        <option value="2">2 Players</option>
-                        <option value="3">3 Players</option>
-                        <option value="4">4 Players</option>
-                    </select>
+                    <label for="roomPassword">Optional Password</label>
+                    <input id="roomPassword" type="password" class="text-input" @bind="_newRoomPassword" placeholder="Leave blank for none" />
                 </div>
             </div>
 
-            <div class="form-field">
-                <label for="roomPassword">Optional Password</label>
-                <input id="roomPassword" type="password" class="text-input" @bind="_newRoomPassword" placeholder="Leave blank for none" />
-            </div>
+            <label class="checkbox-row">
+                <input type="checkbox" @bind="_newRoomHardcoreTelemetry" />
+                <span>Hardcore Telemetry (must call exact suit on Space Piracy raids)</span>
+            </label>
 
             <div class="modal-actions">
                 <button type="button" class="btn btn-ghost" @onclick="() => _showCreateModal = false">Cancel</button>
                 <button type="button" class="btn btn-primary" @onclick="CreateRoomAsync" disabled="@string.IsNullOrWhiteSpace(_newRoomName)">
-                    Create &amp; Enter
+                    Create &amp; Enter Bridge
                 </button>
             </div>
         </div>
@@ -180,9 +243,11 @@
     private bool _isLoading;
 
     private bool _showCreateModal;
-    private string _newRoomName = "Stack Or Borrow Table";
+    private string _newRoomName = "Stellar Mantis Sector";
     private RoomVisibility _newRoomVisibility = RoomVisibility.Public;
+    private DeckEdition _newRoomEdition = DeckEdition.Standard105;
     private int _newRoomMaxPlayers = 4;
+    private bool _newRoomHardcoreTelemetry;
     private string? _newRoomPassword;
 
     private IEnumerable<RoomSummaryDto> FilteredRooms => _rooms
@@ -204,6 +269,14 @@
         if (HubClient.IsConnected)
         {
             await RefreshRoomsAsync();
+        }
+    }
+
+    private void ClampMaxPlayersForEdition()
+    {
+        if (_newRoomEdition == DeckEdition.EscapePod60 && _newRoomMaxPlayers > 4)
+        {
+            _newRoomMaxPlayers = 4;
         }
     }
 
@@ -263,11 +336,16 @@
                 await HubClient.ConnectAsync();
             }
 
+            ClampMaxPlayersForEdition();
+
             var request = new CreateRoomRequest(
                 RoomName: _newRoomName.Trim(),
                 Visibility: _newRoomVisibility,
                 Password: string.IsNullOrWhiteSpace(_newRoomPassword) ? null : _newRoomPassword,
-                RuleOptions: new GameRuleOptions(MaxPlayers: _newRoomMaxPlayers));
+                RuleOptions: new CosmicRuleOptions(
+                    Edition: _newRoomEdition,
+                    MaxPlayers: _newRoomMaxPlayers,
+                    HardcoreTelemetry: _newRoomHardcoreTelemetry));
 
             var detail = await HubClient.CreateRoomAsync(request);
             _showCreateModal = false;
@@ -313,10 +391,14 @@
         }
     }
 
-    private void StartPracticeMatch()
+    private void StartDuelPractice() => Navigation.NavigateTo("/table/practice?mode=duel");
+    private void StartCosmicPractice() => Navigation.NavigateTo("/table/practice?mode=cosmic");
+
+    private static string FormatEdition(DeckEdition edition) => edition switch
     {
-        Navigation.NavigateTo("/table/practice");
-    }
+        DeckEdition.EscapePod60 => "Escape Pod 60",
+        _ => "Standard 105"
+    };
 
     private void OnRoomCreated(RoomSummaryDto room)
     {

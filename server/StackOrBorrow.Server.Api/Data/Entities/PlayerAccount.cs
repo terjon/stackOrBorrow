@@ -1,3 +1,10 @@
+/*
+ * File: PlayerAccount.cs
+ * Purpose: ASP.NET Core Identity user entity extending IdentityUser with Stack Or Borrow player profile and moderation state.
+ * Structure:
+ *   - Profile/activity fields (DisplayName, CreatedAtUtc, LastSeenUtc)
+ *   - Moderation flags and expirations (IsMuted, MutedUntilUtc, IsBanned, BannedUntilUtc, BanReason)
+ */
 using Microsoft.AspNetCore.Identity;
 
 namespace StackOrBorrow.Server.Api.Data.Entities;

@@ -1,3 +1,11 @@
+/*
+ * File: DesktopNotificationService.cs
+ * Purpose: Dispatches native OS desktop notifications and unfocused window attention alerts (Dock bounce or taskbar flash) under Electron.NET.
+ * Structure:
+ *   - DesktopNotificationService class filtering NotificationPayload items against ClientSettings preferences
+ *   - ShowAsync method displaying Electron notifications or logging when running outside Electron
+ *   - IsNotificationTypeEnabled and RequestWindowAttentionAsync OS-aware helpers
+ */
 using ElectronNET.API;
 using ElectronNET.API.Entities;
 using StackOrBorrow.Contracts.Notifications;
@@ -27,7 +35,7 @@ public sealed class DesktopNotificationService
 
         if (!HybridSupport.IsElectronActive)
         {
-            _logger.LogInformation("[Notification] {Title}: {Message}", payload.Title, payload.Message);
+            _logger.LogInformation("[Notification:{Type}] {Title}: {Message}", payload.Type, payload.Title, payload.Message);
             return;
         }
 
@@ -48,7 +56,8 @@ public sealed class DesktopNotificationService
         type switch
         {
             NotificationType.TurnStarted => settings.NotifyOnTurnStart,
-            NotificationType.StackBorrowed => settings.NotifyOnStackBorrowed,
+            NotificationType.SectorPirated => settings.NotifyOnSectorPirated,
+            NotificationType.ExtraTurnGranted => settings.NotifyOnTurnStart,
             NotificationType.RoomInvite => settings.NotifyOnRoomInvite,
             NotificationType.ServerAnnouncement => true,
             NotificationType.MatchCompleted => true,

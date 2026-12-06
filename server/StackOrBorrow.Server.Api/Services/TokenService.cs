@@ -1,3 +1,10 @@
+/*
+ * File: TokenService.cs
+ * Purpose: Generates signed HMAC-SHA256 JWT access tokens for registered player accounts and ephemeral guest sessions.
+ * Structure:
+ *   - CreateRegisteredToken and CreateGuestToken entry points
+ *   - Internal CreateToken helper assembling identity/role claims and signing tokens using Jwt configuration
+ */
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;

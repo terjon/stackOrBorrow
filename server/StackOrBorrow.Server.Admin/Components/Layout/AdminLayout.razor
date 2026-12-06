@@ -1,3 +1,11 @@
+@*
+ * File: AdminLayout.razor
+ * Purpose: Main layout shell for the Stack Or Borrow Admin console, providing navigation, SignalR hub status, and inline admin authentication.
+ * Structure:
+ *   - Sidebar with brand title, NavMenu component, and live AdminHub connection badge
+ *   - Main content area with conditional Admin Sign In form and routed page @Body
+ *   - @code block managing login form state and calling AdminApiClient/AdminHubConnectionService
+ *@
 @inherits LayoutComponentBase
 @inject AdminApiClient ApiClient
 @inject AdminHubConnectionService HubService

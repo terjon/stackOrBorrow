@@ -1,18 +1,31 @@
+@*
+ * File: MainLayout.razor
+ * Purpose: Primary application shell layout providing the top navigation bar, theme wrapper, SVG sprite mount, and SignalR connection indicator.
+ * Structure:
+ *   - Markup: StellarAtlasSprite mount, themed app-shell header with brand emblem, navigation links, connection status pill, and main @Body slot
+ *   - @code: Loads persisted theme/connection state, subscribes to ClientSettingsService and GameHubClientService events, and disposes subscriptions
+ *@
 @inherits LayoutComponentBase
 @inject ClientSettingsService SettingsService
 @inject GameHubClientService HubClient
 @implements IDisposable
 
+<StellarAtlasSprite />
+
 <div class="app-shell theme-@_theme">
     <header class="top-nav">
         <div class="nav-brand">
-            <span class="brand-emblem" aria-hidden="true">♠</span>
-            <span class="brand-title">Stack Or Borrow</span>
+            <svg viewBox="0 0 100 100" class="brand-emblem-svg" aria-hidden="true">
+                <use href="#suit-quasar" />
+            </svg>
+            <span class="brand-title">Stellar Mantis</span>
+            <span class="brand-subtitle">Cosmic Edition</span>
         </div>
 
         <nav class="nav-links" aria-label="Main navigation">
-            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">Lobby</NavLink>
-            <NavLink class="nav-link" href="table/practice">Practice Table</NavLink>
+            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">Command Lobby</NavLink>
+            <NavLink class="nav-link" href="table/practice?mode=duel">1v1 Duel</NavLink>
+            <NavLink class="nav-link" href="table/practice?mode=cosmic">4P Skirmish</NavLink>
             <NavLink class="nav-link" href="settings">Settings</NavLink>
         </nav>
 

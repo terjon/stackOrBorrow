@@ -1,3 +1,10 @@
+@*
+ * File: Broadcasts.razor
+ * Purpose: Admin page for composing and sending global announcements to all connected Stack Or Borrow clients.
+ * Structure:
+ *   - Status banner and announcement form (title, message body, flash-attention checkbox)
+ *   - @code block validating inputs and dispatching broadcasts via AdminApiClient
+ *@
 @page "/broadcasts"
 @inject AdminApiClient ApiClient
 

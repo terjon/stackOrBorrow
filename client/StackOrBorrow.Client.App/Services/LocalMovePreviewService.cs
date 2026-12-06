@@ -1,124 +1,136 @@
-using StackOrBorrow.Core.Actions;
-using StackOrBorrow.Core.Engine;
+/*
+ * File: LocalMovePreviewService.cs
+ * Purpose: Calculates real-time Sensor Ping hit probabilities, haul estimates, and frontrunner danger indicators from the redacted ClientTableView.
+ * Structure:
+ *   - HarvestPreview, RivalRaidPreview, and TacticalSensorPreview immutable result records
+ *   - LocalMovePreviewService computing Harvest and Space Piracy odds (including Hardcore Telemetry rules) and formatting percentage labels
+ */
 using StackOrBorrow.Core.Models;
 
 namespace StackOrBorrow.Client.App.Services;
 
-public sealed record MovePreviewSnapshot(
+public sealed record HarvestPreview(
+    int MatchingSuitCount,
+    double HitProbability,
+    int MinVaultHaul,
+    int MaxVaultHaul,
+    IReadOnlySet<StellarSuit> MatchingSuits)
+{
+    public static HarvestPreview Empty { get; } = new(
+        MatchingSuitCount: 0,
+        HitProbability: 0.0,
+        MinVaultHaul: 0,
+        MaxVaultHaul: 0,
+        MatchingSuits: new HashSet<StellarSuit>());
+}
+
+public sealed record RivalRaidPreview(
+    string RivalPlayerId,
+    int MatchingSuitCount,
+    double HitProbability,
+    int MaxStealHaul,
+    IReadOnlySet<StellarSuit> MatchingSuits,
+    bool IsFrontrunnerDanger);
+
+public sealed record TacticalSensorPreview(
     bool IsMyTurn,
     TurnPhase Phase,
-    bool CanDrawFromDeck,
-    bool CanDrawFromDiscard,
-    IReadOnlyList<CreateStackAction> LegalNewStacks,
-    IReadOnlyList<AddToStackAction> LegalStackExtensions,
-    IReadOnlyList<BorrowCardAction> LegalBorrows,
-    IReadOnlyList<DiscardCardAction> LegalDiscards,
-    IReadOnlySet<string> HighlightedHandCardIds,
-    IReadOnlySet<string> ExtendableOwnStackIds,
-    IReadOnlySet<string> BorrowableOpponentStackIds)
+    SensorPing? ActiveSensorPing,
+    HarvestPreview Harvest,
+    IReadOnlyDictionary<string, RivalRaidPreview> RivalRaids)
 {
-    public static MovePreviewSnapshot Empty(TurnPhase phase = TurnPhase.WaitingForPlayers) =>
+    public static TacticalSensorPreview Empty(TurnPhase phase = TurnPhase.WaitingForPlayers) =>
         new(
             IsMyTurn: false,
             Phase: phase,
-            CanDrawFromDeck: false,
-            CanDrawFromDiscard: false,
-            LegalNewStacks: Array.Empty<CreateStackAction>(),
-            LegalStackExtensions: Array.Empty<AddToStackAction>(),
-            LegalBorrows: Array.Empty<BorrowCardAction>(),
-            LegalDiscards: Array.Empty<DiscardCardAction>(),
-            HighlightedHandCardIds: new HashSet<string>(StringComparer.Ordinal),
-            ExtendableOwnStackIds: new HashSet<string>(StringComparer.Ordinal),
-            BorrowableOpponentStackIds: new HashSet<string>(StringComparer.Ordinal));
+            ActiveSensorPing: null,
+            Harvest: HarvestPreview.Empty,
+            RivalRaids: new Dictionary<string, RivalRaidPreview>(StringComparer.Ordinal));
 }
 
 /// <summary>
-/// Wraps <see cref="IStackOrBorrowEngine"/> locally on the client to highlight legal stacks,
-/// stack extensions, and opponent borrowable stacks in real time.
+/// Computes real-time Sensor Ping probability and haul projections from the redacted ClientTableView
+/// without ever accessing hidden deck or Warp Vault information.
 /// </summary>
-public sealed class LocalMovePreviewService(IStackOrBorrowEngine engine)
+public sealed class LocalMovePreviewService
 {
-    public MovePreviewSnapshot ComputePreview(TableState? state, string playerId)
+    public TacticalSensorPreview ComputePreview(ClientTableView? view, string playerId)
     {
-        if (state is null || string.IsNullOrWhiteSpace(playerId))
+        if (view is null || string.IsNullOrWhiteSpace(playerId))
         {
-            return MovePreviewSnapshot.Empty();
+            return TacticalSensorPreview.Empty();
         }
 
-        var isMyTurn = state.Phase != TurnPhase.GameOver
-            && string.Equals(state.CurrentPlayer.PlayerId, playerId, StringComparison.Ordinal);
+        var isMyTurn = view.Phase == TurnPhase.AwaitingManeuver
+            && view.TopCardSensorPing is not null
+            && view.DeepSpaceDeckCount > 0
+            && string.Equals(view.CurrentCommander.PlayerId, playerId, StringComparison.Ordinal);
 
         if (!isMyTurn)
         {
-            return MovePreviewSnapshot.Empty(state.Phase);
+            return TacticalSensorPreview.Empty(view.Phase);
         }
 
-        var legalActions = engine.GetLegalActions(state, playerId);
+        var ping = view.TopCardSensorPing!;
+        var me = view.CurrentCommander;
+        var distinctPingSuits = ping.Suits.Distinct().ToList();
 
-        var draws = legalActions.OfType<DrawCardAction>().ToList();
-        var newStacks = legalActions.OfType<CreateStackAction>().ToList();
-        var extensions = legalActions.OfType<AddToStackAction>().ToList();
-        var borrows = legalActions.OfType<BorrowCardAction>().ToList();
-        var discards = legalActions.OfType<DiscardCardAction>().ToList();
+        // 1. Harvest preview for the active commander
+        var myMatchingStacks = distinctPingSuits
+            .Select(suit => me.GetStack(suit))
+            .Where(stack => stack is not null && stack.Count > 0)
+            .Select(stack => stack!)
+            .ToList();
 
-        var highlightedHandCards = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var create in newStacks)
+        var myMatchingSuits = myMatchingStacks.Select(s => s.Suit).ToHashSet();
+        var harvestMatchCount = myMatchingSuits.Count;
+        var harvestPreview = new HarvestPreview(
+            MatchingSuitCount: harvestMatchCount,
+            HitProbability: harvestMatchCount / 3.0,
+            MinVaultHaul: harvestMatchCount > 0 ? myMatchingStacks.Min(s => s.Count + 1) : 0,
+            MaxVaultHaul: harvestMatchCount > 0 ? myMatchingStacks.Max(s => s.Count + 1) : 0,
+            MatchingSuits: myMatchingSuits);
+
+        // 2. Space Piracy preview per rival commander
+        var rivalRaids = new Dictionary<string, RivalRaidPreview>(StringComparer.Ordinal);
+        foreach (var rival in view.Commanders)
         {
-            foreach (var cardId in create.CardIds)
+            if (string.Equals(rival.PlayerId, playerId, StringComparison.Ordinal))
             {
-                highlightedHandCards.Add(cardId);
+                continue;
             }
+
+            var rivalMatchingStacks = distinctPingSuits
+                .Select(suit => rival.GetStack(suit))
+                .Where(stack => stack is not null && stack.Count > 0)
+                .Select(stack => stack!)
+                .ToList();
+
+            var rivalMatchingSuits = rivalMatchingStacks.Select(s => s.Suit).ToHashSet();
+            var matchCount = rivalMatchingSuits.Count;
+            var hitProb = view.Rules.HardcoreTelemetry
+                ? (matchCount > 0 ? 1.0 / 3.0 : 0.0)
+                : matchCount / 3.0;
+            var maxStealHaul = matchCount > 0 ? rivalMatchingStacks.Max(s => s.Count + 1) : 0;
+            var isFrontrunnerDanger = rival.WarpVaultCount >= view.WinningVaultTarget - 2;
+
+            rivalRaids[rival.PlayerId] = new RivalRaidPreview(
+                RivalPlayerId: rival.PlayerId,
+                MatchingSuitCount: matchCount,
+                HitProbability: hitProb,
+                MaxStealHaul: maxStealHaul,
+                MatchingSuits: rivalMatchingSuits,
+                IsFrontrunnerDanger: isFrontrunnerDanger);
         }
 
-        foreach (var ext in extensions)
-        {
-            foreach (var cardId in ext.CardIds)
-            {
-                highlightedHandCards.Add(cardId);
-            }
-        }
-
-        foreach (var borrow in borrows)
-        {
-            if (!string.IsNullOrWhiteSpace(borrow.HandCardId))
-            {
-                highlightedHandCards.Add(borrow.HandCardId);
-            }
-        }
-
-        var extendableStacks = extensions
-            .Select(e => e.TargetStackId)
-            .ToHashSet(StringComparer.Ordinal);
-
-        var borrowableStacks = borrows
-            .Select(b => b.SourceStackId)
-            .ToHashSet(StringComparer.Ordinal);
-
-        return new MovePreviewSnapshot(
+        return new TacticalSensorPreview(
             IsMyTurn: true,
-            Phase: state.Phase,
-            CanDrawFromDeck: draws.Any(d => d.Source == DrawSource.DrawPile),
-            CanDrawFromDiscard: draws.Any(d => d.Source == DrawSource.DiscardPile),
-            LegalNewStacks: newStacks,
-            LegalStackExtensions: extensions,
-            LegalBorrows: borrows,
-            LegalDiscards: discards,
-            HighlightedHandCardIds: highlightedHandCards,
-            ExtendableOwnStackIds: extendableStacks,
-            BorrowableOpponentStackIds: borrowableStacks);
+            Phase: view.Phase,
+            ActiveSensorPing: ping,
+            Harvest: harvestPreview,
+            RivalRaids: rivalRaids);
     }
 
-    public bool IsCardHighlighted(MovePreviewSnapshot preview, string cardId) =>
-        preview.HighlightedHandCardIds.Contains(cardId);
-
-    public bool IsStackBorrowable(MovePreviewSnapshot preview, string stackId) =>
-        preview.BorrowableOpponentStackIds.Contains(stackId);
-
-    public bool IsStackExtendable(MovePreviewSnapshot preview, string stackId) =>
-        preview.ExtendableOwnStackIds.Contains(stackId);
-
-    public IReadOnlyList<BorrowCardAction> GetBorrowsForStack(MovePreviewSnapshot preview, string sourceStackId) =>
-        preview.LegalBorrows
-            .Where(b => string.Equals(b.SourceStackId, sourceStackId, StringComparison.Ordinal))
-            .ToList();
+    public static string FormatProbabilityPercent(double probability) =>
+        $"{Math.Round(probability * 100.0)}%";
 }

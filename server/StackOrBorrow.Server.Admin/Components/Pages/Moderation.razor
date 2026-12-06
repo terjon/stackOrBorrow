@@ -1,3 +1,11 @@
+@*
+ * File: Moderation.razor
+ * Purpose: Admin player moderation page for searching player accounts and issuing warn, mute, kick, ban, or unban actions.
+ * Structure:
+ *   - Search bar and moderation reason/room ID input controls
+ *   - Player table displaying online status, mute/ban flags, last-seen timestamps, and action buttons
+ *   - @code block executing player lookups and moderation requests via AdminApiClient
+ *@
 @page "/moderation"
 @inject AdminApiClient ApiClient
 

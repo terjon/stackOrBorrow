@@ -1,3 +1,11 @@
+/*
+ * File: AdminController.cs
+ * Purpose: Admin-only REST API controller providing server telemetry, room oversight, player moderation, global broadcasts, and observability log queries.
+ * Structure:
+ *   - Metrics and room inspection/force-close endpoints with SignalR hub notifications
+ *   - Player search and moderation action endpoints (warn, mute, kick, ban, unban) persisted to SQLite
+ *   - Global announcement broadcast and filtered ObservabilityLogs query endpoints
+ */
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -94,10 +102,10 @@ public sealed class AdminController : ControllerBase
                 || u.Id.ToLower().Contains(term));
         }
 
-        var users = await usersQuery
+        var users = (await usersQuery.ToListAsync(cancellationToken))
             .OrderByDescending(u => u.LastSeenUtc)
             .Take(100)
-            .ToListAsync(cancellationToken);
+            .ToList();
 
         var results = users.Select(u => new PlayerModerationSummaryDto(
             u.Id,
@@ -238,5 +246,62 @@ public sealed class AdminController : ControllerBase
         await _gameRoomHub.Clients.All.ReceiveNotificationAsync(payload);
 
         return NoContent();
+    }
+
+    [HttpGet("logs")]
+    public async Task<ActionResult<IReadOnlyList<ObservabilityLogDto>>> GetObservabilityLogs(
+        [FromQuery] string? level = null,
+        [FromQuery] string? roomId = null,
+        [FromQuery] string? playerId = null,
+        [FromQuery] string? correlationId = null,
+        [FromQuery] int take = 100,
+        CancellationToken cancellationToken = default)
+    {
+        var limit = Math.Clamp(take, 1, 500);
+        var query = _db.ObservabilityLogs.AsNoTracking();
+
+        if (!string.IsNullOrWhiteSpace(level))
+        {
+            var trimmedLevel = level.Trim();
+            query = query.Where(e => e.Level == trimmedLevel);
+        }
+
+        if (!string.IsNullOrWhiteSpace(roomId))
+        {
+            var trimmedRoomId = roomId.Trim();
+            query = query.Where(e => e.RoomId == trimmedRoomId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(playerId))
+        {
+            var trimmedPlayerId = playerId.Trim();
+            query = query.Where(e => e.PlayerId == trimmedPlayerId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(correlationId))
+        {
+            var trimmedCorrelationId = correlationId.Trim();
+            query = query.Where(e => e.CorrelationId == trimmedCorrelationId);
+        }
+
+        var entries = await query
+            .OrderByDescending(e => e.TimestampUtc)
+            .ThenByDescending(e => e.Id)
+            .Take(limit)
+            .Select(e => new ObservabilityLogDto(
+                e.Id,
+                e.TimestampUtc,
+                e.Level,
+                e.Category,
+                e.CorrelationId,
+                e.RoomId,
+                e.PlayerId,
+                e.EventName,
+                e.Message,
+                e.PayloadJson,
+                e.ExceptionDetails))
+            .ToListAsync(cancellationToken);
+
+        return Ok(entries);
     }
 }

@@ -1,3 +1,11 @@
+@*
+ * File: Dashboard.razor
+ * Purpose: Primary telemetry dashboard page displaying live server metrics for the Stack Or Borrow backend.
+ * Structure:
+ *   - Header with manual refresh action and four metric cards (active rooms, connected players, active matches, uptime)
+ *   - Telemetry timestamp summary card
+ *   - @code block subscribing to AdminHubConnectionService updates, refreshing via AdminApiClient, and formatting uptime
+ *@
 @page "/"
 @implements IDisposable
 @inject AdminApiClient ApiClient

@@ -1,3 +1,10 @@
+/*
+ * File: LobbyHub.cs
+ * Purpose: Authenticated SignalR hub for lobby connection tracking, browsing public rooms, and creating new rooms.
+ * Structure:
+ *   - OnConnectedAsync/OnDisconnectedAsync updating presence tracking and notifying AdminHub metrics
+ *   - GetPublicRoomsAsync and CreateRoomAsync broadcasting public room creation to lobby clients and admin consoles
+ */
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;

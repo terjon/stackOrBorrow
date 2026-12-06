@@ -1,3 +1,11 @@
+@*
+ * File: Rooms.razor
+ * Purpose: Admin page for monitoring active Stack Or Borrow game rooms, inspecting redacted match state, and force-closing rooms.
+ * Structure:
+ *   - Live room summary table with edition, telemetry mode, visibility, status, counts, and inspect/close actions
+ *   - Room detail panel displaying invite code, participants, and redacted active table view
+ *   - @code block handling SignalR room-list updates, room inspection, and force-close requests
+ *@
 @page "/rooms"
 @implements IDisposable
 @inject AdminApiClient ApiClient
@@ -21,6 +29,8 @@
             <tr>
                 <th>Room</th>
                 <th>Host</th>
+                <th>Edition</th>
+                <th>Telemetry</th>
                 <th>Visibility</th>
                 <th>Status</th>
                 <th>Players</th>
@@ -32,7 +42,7 @@
             @if (_rooms.Count == 0)
             {
                 <tr>
-                    <td colspan="7" style="color: var(--muted);">No active rooms.</td>
+                    <td colspan="9" style="color: var(--muted);">No active rooms.</td>
                 </tr>
             }
             else
@@ -42,6 +52,17 @@
                     <tr>
                         <td><strong>@room.RoomName</strong><br /><small style="color: var(--muted);">@room.RoomId</small></td>
                         <td>@room.HostDisplayName</td>
+                        <td>@room.Edition</td>
+                        <td>
+                            @if (room.HardcoreTelemetry)
+                            {
+                                <span class="badge badge-warn">Hardcore</span>
+                            }
+                            else
+                            {
+                                <span class="badge badge-offline">Standard</span>
+                            }
+                        </td>
                         <td>@room.Visibility</td>
                         <td>@room.Status</td>
                         <td>@room.PlayerCount / @room.MaxPlayers</td>
@@ -66,6 +87,8 @@
         </div>
         <p>
             <strong>Invite Code:</strong> @_selectedRoom.InviteCode |
+            <strong>Edition:</strong> @_selectedRoom.RuleOptions.Edition |
+            <strong>Hardcore Telemetry:</strong> @(_selectedRoom.RuleOptions.HardcoreTelemetry ? "Enabled" : "Disabled") |
             <strong>Status:</strong> @_selectedRoom.Status |
             <strong>Last Activity:</strong> @_selectedRoom.LastActivityUtc.ToLocalTime().ToString("HH:mm:ss")
         </p>
@@ -84,15 +107,36 @@
             }
         </ul>
 
-        @if (_selectedRoom.CurrentTableState is not null)
+        @if (_selectedRoom.CurrentTableView is not null)
         {
-            <h4>Active Table State</h4>
+            var view = _selectedRoom.CurrentTableView;
+            <h4>Active Table View (Redacted)</h4>
             <p>
-                Turn #@_selectedRoom.CurrentTableState.TurnNumber |
-                Phase: @_selectedRoom.CurrentTableState.Phase |
-                Current Player: @_selectedRoom.CurrentTableState.CurrentPlayer.DisplayName |
-                Draw Pile: @_selectedRoom.CurrentTableState.DrawPile.Count
+                <strong>Turn:</strong> #@view.TurnNumber |
+                <strong>Phase:</strong> @view.Phase |
+                <strong>Current Commander:</strong> @view.CurrentCommander.DisplayName |
+                <strong>Deep Space Deck:</strong> @view.DeepSpaceDeckCount cards |
+                <strong>Vault Target:</strong> @view.WinningVaultTarget
             </p>
+            @if (view.TopCardSensorPing is not null)
+            {
+                <p>
+                    <strong>Top Sensor Ping:</strong>
+                    @view.TopCardSensorPing.Suit1 / @view.TopCardSensorPing.Suit2 / @view.TopCardSensorPing.Suit3
+                </p>
+            }
+
+            <h5>Commanders</h5>
+            <ul>
+                @foreach (var commander in view.Commanders)
+                {
+                    <li>
+                        <strong>@commander.DisplayName</strong> —
+                        Sector Bay: @commander.SectorBayCardCount cards (@commander.SectorBay.Count stacks) |
+                        Warp Vault: @commander.WarpVaultCount / @view.WinningVaultTarget
+                    </li>
+                }
+            </ul>
         }
     </div>
 }

@@ -1,3 +1,10 @@
+@*
+ * File: Routes.razor
+ * Purpose: Configures client-side Blazor routing and fallback rendering for unmatched URLs.
+ * Structure:
+ *   - Found template: RouteView with MainLayout default layout and FocusOnNavigate accessibility helper
+ *   - NotFound template: Empty-state card inside MainLayout with a return link to the Lobby
+ *@
 <Router AppAssembly="typeof(Program).Assembly">
     <Found Context="routeData">
         <RouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)" />

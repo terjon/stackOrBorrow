@@ -1,3 +1,10 @@
+@*
+ * File: Routes.razor
+ * Purpose: Blazor router component mapping URLs to admin pages under the default AdminLayout.
+ * Structure:
+ *   - Found route view with AdminLayout and FocusOnNavigate heading focus
+ *   - NotFound fallback card rendered inside AdminLayout
+ *@
 <Router AppAssembly="typeof(Program).Assembly">
     <Found Context="routeData">
         <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.AdminLayout)" />

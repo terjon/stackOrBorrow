@@ -1,3 +1,10 @@
+/*
+ * File: IdleRoomCleanupService.cs
+ * Purpose: Background hosted service that periodically prunes inactive game rooms and notifies connected clients and admins.
+ * Structure:
+ *   - Configurable PeriodicTimer loop invoking IRoomManagerService.CleanupIdleRoomsAsync
+ *   - SignalR notifications to GameRoomHub, LobbyHub, and AdminHub whenever idle rooms are closed
+ */
 using Microsoft.AspNetCore.SignalR;
 using StackOrBorrow.Contracts.Hubs;
 using StackOrBorrow.Server.Api.Hubs;

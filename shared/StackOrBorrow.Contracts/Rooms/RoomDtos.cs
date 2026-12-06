@@ -1,3 +1,12 @@
+/*
+ * File: RoomDtos.cs
+ * Purpose: Defines shared room lifecycle enums, participant presence models, room snapshots, and create/join request DTOs.
+ * Structure:
+ *   - RoomVisibility & RoomStatus: Access control and lifecycle state enums
+ *   - PlayerPresenceDto: Per-participant readiness, connection, spectator, and host flags
+ *   - RoomSummaryDto & RoomDetailDto: Lobby listing summary and full room state with rules and current table view
+ *   - CreateRoomRequest & JoinRoomRequest: Contracts for creating and joining rooms by ID or invite code
+ */
 using StackOrBorrow.Core.Models;
 
 namespace StackOrBorrow.Contracts.Rooms;
@@ -29,6 +38,8 @@ public sealed record RoomSummaryDto(
     string RoomName,
     RoomVisibility Visibility,
     RoomStatus Status,
+    DeckEdition Edition,
+    bool HardcoreTelemetry,
     int PlayerCount,
     int MaxPlayers,
     int SpectatorCount,
@@ -41,9 +52,9 @@ public sealed record RoomDetailDto(
     string? InviteCode,
     RoomVisibility Visibility,
     RoomStatus Status,
-    GameRuleOptions RuleOptions,
+    CosmicRuleOptions RuleOptions,
     IReadOnlyList<PlayerPresenceDto> Participants,
-    TableState? CurrentTableState,
+    ClientTableView? CurrentTableView,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset LastActivityUtc);
 
@@ -51,7 +62,7 @@ public sealed record CreateRoomRequest(
     string RoomName,
     RoomVisibility Visibility = RoomVisibility.Public,
     string? Password = null,
-    GameRuleOptions? RuleOptions = null);
+    CosmicRuleOptions? RuleOptions = null);
 
 public sealed record JoinRoomRequest(
     string? RoomId = null,
