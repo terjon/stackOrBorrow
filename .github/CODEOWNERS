@@ -1,0 +1,3 @@
+# Default owner for everything in the repository.
+# Requires branch protection / ruleset on `main` with "Require review from Code Owners" enabled to block direct pushes.
+* @terjon
