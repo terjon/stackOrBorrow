@@ -18,14 +18,20 @@ public sealed class ClientSettingsService
     };
 
     private readonly string _settingsFilePath;
+    private readonly bool _persistToDisk;
     private readonly SemaphoreSlim _ioLock = new(1, 1);
 
     public ClientSettings Current { get; private set; } = new();
 
     public event Action<ClientSettings>? SettingsChanged;
 
-    public ClientSettingsService(IConfiguration? configuration = null, string? customFilePath = null)
+    public ClientSettingsService(
+        IConfiguration? configuration = null,
+        string? customFilePath = null,
+        bool persistToDisk = true)
     {
+        _persistToDisk = persistToDisk;
+
         if (!string.IsNullOrWhiteSpace(customFilePath))
         {
             _settingsFilePath = customFilePath;
@@ -42,10 +48,20 @@ public sealed class ClientSettingsService
         {
             Current = Current with { ServerUrl = defaultUrl };
         }
+
+        if (!_persistToDisk)
+        {
+            Current = Current with { PlayerDisplayName = $"Commander-{Random.Shared.Next(100, 999)}" };
+        }
     }
 
     public async Task<ClientSettings> LoadAsync(CancellationToken cancellationToken = default)
     {
+        if (!_persistToDisk)
+        {
+            return Current;
+        }
+
         await _ioLock.WaitAsync(cancellationToken);
         try
         {
@@ -77,6 +93,13 @@ public sealed class ClientSettingsService
     public async Task SaveAsync(ClientSettings settings, CancellationToken cancellationToken = default)
     {
         var sanitized = Sanitize(settings);
+
+        if (!_persistToDisk)
+        {
+            Current = sanitized;
+            SettingsChanged?.Invoke(Current);
+            return;
+        }
 
         await _ioLock.WaitAsync(cancellationToken);
         try

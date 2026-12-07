@@ -26,11 +26,23 @@ builder.Services.AddSingleton<IStackOrBorrowEngine, StackOrBorrowEngine>();
 builder.Services.AddSingleton<IBotPlayer, StellarMantisBot>();
 builder.Services.AddSingleton<LocalMovePreviewService>();
 
-// Desktop & SignalR client services
-builder.Services.AddSingleton<ClientSettingsService>();
-builder.Services.AddSingleton<DesktopNotificationService>();
+// Desktop & SignalR client services:
+// - Electron desktop mode: single-user Singleton with disk-persisted settings.json
+// - Browser / container web mode: Scoped per Blazor Server circuit so every browser tab gets its own isolated session
 builder.Services.AddSingleton<TrayService>();
-builder.Services.AddSingleton<GameHubClientService>();
+if (HybridSupport.IsElectronActive)
+{
+    builder.Services.AddSingleton<ClientSettingsService>();
+    builder.Services.AddSingleton<DesktopNotificationService>();
+    builder.Services.AddSingleton<GameHubClientService>();
+}
+else
+{
+    builder.Services.AddScoped(sp =>
+        new ClientSettingsService(sp.GetRequiredService<IConfiguration>(), persistToDisk: false));
+    builder.Services.AddScoped<DesktopNotificationService>();
+    builder.Services.AddScoped<GameHubClientService>();
+}
 
 var app = builder.Build();
 

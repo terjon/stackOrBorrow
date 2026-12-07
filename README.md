@@ -18,8 +18,9 @@ Rival fleet commanders scan 3-ring **Sensor Pings** on the Deep Space Deck and c
 * **Pure-SVG Vector Card Art (~7 KB, zero raster images):**
   * All 7 celestial suits (**Red Giant**, **Solar Flare**, **Main Sequence Star**, **Emerald Nebula**, **Blue Supergiant**, **Quasar**, **Pulsar**) use colorblind-accessible geometric silhouettes and short-codes in an inlined `<StellarAtlasSprite />` for minimal download size and razor-sharp scaling.
   * 3-stage turn choreography (Deck flip → Target Sector Bay arrival → Vault/Piracy transfer) and optional live **Sensor Ping Probability HUD** (`33%` / `67%` / `100%`).
-* **Offline Practice & Multiplayer:**
+* **Offline Practice, Multiplayer & Multi-Session Web Hosting:**
   * Play online over SignalR (guest JWT sessions or registered accounts) or practice offline against the probability-aware `StellarMantisBot` (1v1 Duel or 4-Player Cosmic Skirmish).
+  * **Container / Browser Multi-Session Ready:** When hosted in a browser or container (`!HybridSupport.IsElectronActive`), `StackOrBorrow.Client.App` scopes `GameHubClientService`, `ClientSettingsService` (in-memory with unique `Commander-XXX` defaults), and `DesktopNotificationService` per Blazor Server circuit — so **one** client instance/container serves many concurrent players across separate browsers or tabs. In Electron desktop mode, settings persist to disk per user.
 * **SQLite Observability & Admin Console:**
   * Non-blocking batched SQLite logging (`ObservabilityLogs` table) via `SqliteObservabilitySink` + `SqliteLoggerProvider` with `Activity.Current?.Id` correlation IDs.
   * Blazor Admin Web App with live metrics, active room inspector, moderation, global announcements, and filterable **SQLite Observability Logs** (`/logs`).
@@ -111,9 +112,9 @@ dotnet test client/StackOrBorrow.Client.sln
 
 ---
 
-## Running Locally (Server + Admin + 2 Clients)
+## Running Locally (Server + Admin + Multi-Session Client)
 
-Run each process in its own terminal:
+Run each process in its own terminal. You only need **one** Game Client instance — open multiple browser tabs to `http://localhost:5001` and each tab automatically gets its own isolated session (`Commander-XXX` identity, guest JWT, and SignalR connection):
 
 ```bash
 # 1. Server API (Development mode seeds admin account: admin / AdminPassword123!)
@@ -122,9 +123,6 @@ ASPNETCORE_ENVIRONMENT=Development dotnet run --project server/StackOrBorrow.Ser
 # 2. Admin Web UI (http://localhost:5003 — includes /logs SQLite observability viewer)
 ASPNETCORE_ENVIRONMENT=Development dotnet run --project server/StackOrBorrow.Server.Admin --urls http://localhost:5003
 
-# 3. Game Client 1 (http://localhost:5001)
+# 3. Game Client (http://localhost:5001 — open 2+ browser tabs for local multiplayer)
 ASPNETCORE_ENVIRONMENT=Development dotnet run --project client/StackOrBorrow.Client.App --urls http://localhost:5001 --GameClient:DefaultServerUrl=http://localhost:5000
-
-# 4. Game Client 2 (http://localhost:5002)
-ASPNETCORE_ENVIRONMENT=Development dotnet run --project client/StackOrBorrow.Client.App --urls http://localhost:5002 --GameClient:DefaultServerUrl=http://localhost:5000
 ```

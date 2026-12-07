@@ -46,4 +46,24 @@ public sealed class ClientSettingsServiceTests
             }
         }
     }
+
+    [Fact]
+    public async Task InMemoryWebMode_IsolatesBrowserSessionsWithoutTouchingDisk()
+    {
+        var nonExistentPath = Path.Combine(Path.GetTempPath(), $"sob-no-write-{Guid.NewGuid():N}.json");
+        var tabA = new ClientSettingsService(customFilePath: nonExistentPath, persistToDisk: false);
+        var tabB = new ClientSettingsService(customFilePath: nonExistentPath, persistToDisk: false);
+
+        Assert.StartsWith("Commander-", tabA.Current.PlayerDisplayName);
+        Assert.StartsWith("Commander-", tabB.Current.PlayerDisplayName);
+
+        await tabA.SaveAsync(tabA.Current with { PlayerDisplayName = "Tab Alpha", Theme = "light" });
+        await tabB.SaveAsync(tabB.Current with { PlayerDisplayName = "Tab Beta", Theme = "dark" });
+
+        Assert.Equal("Tab Alpha", (await tabA.LoadAsync()).PlayerDisplayName);
+        Assert.Equal("light", tabA.Current.Theme);
+        Assert.Equal("Tab Beta", (await tabB.LoadAsync()).PlayerDisplayName);
+        Assert.Equal("dark", tabB.Current.Theme);
+        Assert.False(File.Exists(nonExistentPath));
+    }
 }
